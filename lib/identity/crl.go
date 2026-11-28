@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -22,14 +23,43 @@ var (
 // once-only requests the signers took, each with the expiry of its request, and the callers revoked
 // by name (ADR 0116), each with the NotBefore a certificate the signer issued at the revocation
 // carries: every caller certificate of that name whose NotBefore is at or before it is no longer
-// trusted, whichever signer issued it, and one issued later is. Seq grows with every list the
-// signer signs.
+// trusted, whichever signer issued it, and one issued later is. People are revoked by name the same
+// way, apart from the callers (ADR 0124): a person's certificate is root's, an operator's, a
+// reader's or an automation's. Seq grows with every list the signer signs.
 type CRL struct {
 	Seq      uint64               `json:"seq"`
 	IssuedAt time.Time            `json:"issuedAt"`
 	Serials  []string             `json:"serials"`
 	Nonces   map[string]time.Time `json:"nonces,omitempty"`
 	Callers  map[string]time.Time `json:"callers,omitempty"`
+	People   map[string]time.Time `json:"people,omitempty"`
+}
+
+// CheckPerson returns ErrRevoked when the list revokes the person cert names, and cert was issued
+// (its NotBefore) at or before that. A nil list revokes nothing.
+func (c *CRL) CheckPerson(cert *x509.Certificate) error {
+	if c == nil {
+		return nil
+	}
+	name := cert.Subject.CommonName
+	if at, ok := c.People[name]; ok && !cert.NotBefore.After(at) {
+		return fmt.Errorf("%w: person %s, revoked at %s", ErrRevoked, name, at.UTC().Format(time.RFC3339))
+	}
+	return nil
+}
+
+// UsedPrefix returns the suffix of a nonce taken that starts with prefix and whose request has not
+// expired at now, and whether there is one. A nil list has taken none.
+func (c *CRL) UsedPrefix(prefix string, now time.Time) (string, bool) {
+	if c == nil {
+		return "", false
+	}
+	for nonce, expiresAt := range c.Nonces {
+		if rest, ok := strings.CutPrefix(nonce, prefix); ok && now.Before(expiresAt) {
+			return rest, true
+		}
+	}
+	return "", false
 }
 
 // CheckCaller returns ErrRevoked when the list revokes the caller cert names, and cert was issued
