@@ -107,7 +107,7 @@ func (s *Signer) PushCRL(data []byte) ([]byte, error) {
 	nonces, inNonces := liveNonces(cur.crl.Nonces, now), liveNonces(in.Nonces, now)
 	ownNonces := len(nonces)
 	maps.Copy(nonces, inNonces)
-	callers, people := mergeCallers(cur.crl.Callers, in.Callers), mergeCallers(cur.crl.People, in.People)
+	callers, people := mergeNames(cur.crl.Callers, in.Callers), mergeNames(cur.crl.People, in.People)
 	if len(serials) == ownSerials && len(nonces) == ownNonces && maps.EqualFunc(callers, cur.crl.Callers, time.Time.Equal) && maps.EqualFunc(people, cur.crl.People, time.Time.Equal) {
 		return cur.crlSigned, nil
 	}
@@ -124,6 +124,14 @@ func (s *Signer) PushCRL(data []byte) ([]byte, error) {
 		return nil, err
 	}
 	s.auth = &next
+	known := cur.crl.PersonRenewalConflicts(now)
+	for serial, keys := range next.crl.PersonRenewalConflicts(now) {
+		if slices.Equal(known[serial], keys) {
+			continue
+		}
+		s.log.Error("a person certificate was renewed for two keys at two signers, which a copy of its file explains: revoke the person by name",
+			"previous_serial", serial, "key_thumbprints", keys)
+	}
 	s.log.Info("took a revocation list from a peer", "seq", next.crl.Seq, "serials", len(next.crl.Serials), "nonces", len(next.crl.Nonces), "pushed_seq", in.Seq)
 	return next.crlSigned, nil
 }
@@ -134,10 +142,10 @@ func (a *authorities) successor(now time.Time) identity.CRL {
 	return identity.CRL{Seq: a.crl.Seq + 1, IssuedAt: now, Serials: slices.Clone(a.crl.Serials), Nonces: liveNonces(a.crl.Nonces, now), Callers: maps.Clone(a.crl.Callers), People: maps.Clone(a.crl.People)}
 }
 
-// mergeCallers returns the names, callers' or people's, revoked by either list, each at the later
+// mergeNames returns the names, callers' or people's, revoked by either list, each at the later
 // of its two times, so a merge never moves a revocation back. A name revoked by neither list gives
 // nil.
-func mergeCallers(own, in map[string]time.Time) map[string]time.Time {
+func mergeNames(own, in map[string]time.Time) map[string]time.Time {
 	if len(own) == 0 && len(in) == 0 {
 		return own
 	}

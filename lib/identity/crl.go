@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 )
 
@@ -35,31 +34,32 @@ type CRL struct {
 	People   map[string]time.Time `json:"people,omitempty"`
 }
 
-// CheckPerson returns ErrRevoked when the list revokes the person cert names, and cert was issued
-// (its NotBefore) at or before that. A nil list revokes nothing.
+// CheckPerson returns ErrRevoked when the list revokes the person cert names, and cert's lineage
+// began (PersonSince) at or before that, so a renewal is revoked with the certificate it renewed
+// from, whichever signer issued it and when. A certificate whose lineage cannot be read is
+// ErrFormat. A nil list revokes nothing.
 func (c *CRL) CheckPerson(cert *x509.Certificate) error {
+	since, err := PersonSince(cert)
+	if err != nil {
+		return err
+	}
 	if c == nil {
 		return nil
 	}
 	name := cert.Subject.CommonName
-	if at, ok := c.People[name]; ok && !cert.NotBefore.After(at) {
+	if at, ok := c.People[name]; ok && !since.After(at) {
 		return fmt.Errorf("%w: person %s, revoked at %s", ErrRevoked, name, at.UTC().Format(time.RFC3339))
 	}
 	return nil
 }
 
-// UsedPrefix returns the suffix of a nonce taken that starts with prefix and whose request has not
-// expired at now, and whether there is one. A nil list has taken none.
-func (c *CRL) UsedPrefix(prefix string, now time.Time) (string, bool) {
+// LiveNonce reports whether the list has taken nonce and its request has not expired at now.
+func (c *CRL) LiveNonce(nonce string, now time.Time) bool {
 	if c == nil {
-		return "", false
+		return false
 	}
-	for nonce, expiresAt := range c.Nonces {
-		if rest, ok := strings.CutPrefix(nonce, prefix); ok && now.Before(expiresAt) {
-			return rest, true
-		}
-	}
-	return "", false
+	expiresAt, ok := c.Nonces[nonce]
+	return ok && now.Before(expiresAt)
 }
 
 // CheckCaller returns ErrRevoked when the list revokes the caller cert names, and cert was issued

@@ -437,7 +437,7 @@ func (o *Orchd) assemble(m *member.Member) bool {
 			d.Log.Warn("no revocation list peer: the signers' lists are not synced")
 			return
 		}
-		(&crlsync.Syncer{Store: crlsync.EtcdStore{Client: m.Client()}, Peer: d.CRLPeer, Key: d.RevocationKey, Interval: c.CRLSyncInterval, Log: d.Log}).Run(o.runCtx)
+		(&crlsync.Syncer{Store: crlsync.EtcdStore{Client: m.Client()}, Peer: d.CRLPeer, Key: d.RevocationKey, Interval: c.CRLSyncInterval, Log: d.Log, Events: invStore, Now: d.Clock.Now}).Run(o.runCtx)
 	}()
 	go func() {
 		defer o.wg.Done()

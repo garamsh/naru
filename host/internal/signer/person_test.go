@@ -1,11 +1,13 @@
 package signer_test
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"testing"
 	"time"
@@ -70,6 +72,9 @@ func TestAPersonRenewsInItsLastNinetyDaysForANewKeyAndTheRenewalRevokesTheOldCer
 	got := r.renewedPerson(op, newKey(t))
 	assert.Equal(t, op.cert.Subject.CommonName, got.cert.Subject.CommonName, "control: due, signed by the person, for a new key")
 	assert.Equal(t, identity.RoleOperator, roleOf(t, got.cert))
+	require.Len(t, op.cert.URIs, 1, "root's issue writes the lineage itself")
+	assert.Equal(t, identity.PersonSinceURI(op.cert.NotBefore).String(), op.cert.URIs[0].String(), "begun at its NotBefore")
+	assert.Equal(t, op.cert.URIs[0].String(), got.cert.URIs[0].String(), "and the renewal copies it exactly")
 	assert.True(t, got.cert.NotAfter.After(op.cert.NotAfter))
 	assert.True(t, r.revoked(identity.SerialOf(op.cert)), "the renewal revokes the certificate it renewed")
 	assert.False(t, r.revoked(identity.SerialOf(got.cert)))
@@ -181,14 +186,19 @@ func TestARevocationByNameReachesEverySignerTheListReaches(t *testing.T) {
 	require.ErrorIs(t, admit(t, a, b, bob), identity.ErrRevoked)
 }
 
-// replicaAt is replica on c's time.
-func replicaAt(t *testing.T, e *env, c *clock) *signer.Signer {
+// replicaAt is replica on c's time, logging to log when one is given.
+func replicaAt(t *testing.T, e *env, c *clock, log ...*slog.Logger) *signer.Signer {
 	t.Helper()
 	bundle, err := e.s.Bundle(e.signed(e.rootID, identity.ActionBundle, struct{}{}))
 	require.NoError(t, err)
 	sum := sha256.Sum256(bundle)
 	authz := e.signed(e.rootID, identity.ActionRestore, identity.RestoreRequest{BundleSHA256: hex.EncodeToString(sum[:])})
-	s := openClocked(t, privateDir(t, t.TempDir()), c)
+	opts := signer.Options{Dir: privateDir(t, t.TempDir()), Log: quiet, Now: c.now}
+	if len(log) > 0 {
+		opts.Log = log[0]
+	}
+	s, err := signer.Open(opts)
+	require.NoError(t, err)
 	require.NoError(t, s.Restore(identity.RestoreBody{Bundle: bundle, Authorisation: authz, RecoveryKey: e.recoveryFile, PassphraseFile: e.passFile}))
 	return s
 }
@@ -239,7 +249,7 @@ func TestAListMergedInKeepsTheNameEntriesOfTheListItMeets(t *testing.T) {
 	assert.ErrorIs(t, err, identity.ErrRevoked, "X keeps the name it revoked")
 }
 
-func TestAReissuedRootKeepsALaterRevocationOfRootByName(t *testing.T) {
+func TestAReissueOfRootUnderALaterRevocationOfRootByNameIsRefusedUntilItHasPassed(t *testing.T) {
 	r := newRenewalEnv(t)
 	start := r.clock.now()
 	r.at(start.Add(10 * time.Minute)) // a revocation the clock of another signer put later
@@ -248,12 +258,97 @@ func TestAReissuedRootKeepsALaterRevocationOfRootByName(t *testing.T) {
 	var revoked identity.PersonRevocation
 	require.NoError(t, json.Unmarshal(body, &revoked))
 	r.at(start)
-	status, body, _ = r.reissue(freshNonce(t))
-	require.Equal(t, http.StatusOK, status, string(body))
+	reissue := func() (int, []byte, person) {
+		key := newKey(t)
+		status, body := r.do(http.MethodPost, "/v1/reissue-root", reissueRequest(t, r.recovery.Ed25519, csrFor(t, key), freshNonce(t), r.clock.now().Add(time.Minute)))
+		p := person{key: key}
+		if status == http.StatusOK {
+			var issued identity.Issued
+			require.NoError(t, json.Unmarshal(body, &issued))
+			p.cert = parseCert(t, issued.Certificate)
+		}
+		return status, body, p
+	}
+	status, body, _ = reissue()
+	assert.Equal(t, http.StatusConflict, status, "the root it would issue is revoked at once: %s", body)
+	assert.Contains(t, string(body), revoked.RevokedAt.UTC().Format(time.RFC3339), "and the answer names until when")
 
 	data, err := r.s.CRL()
 	require.NoError(t, err)
 	crl, err := identity.VerifyCRL(ed25519.PublicKey(r.authorities().RevocationKey), data)
 	require.NoError(t, err)
 	assert.True(t, crl.People["root"].Equal(revoked.RevokedAt), "the later entry stands")
+
+	r.at(start.Add(12 * time.Minute))
+	status, body, fresh := reissue()
+	require.Equal(t, http.StatusOK, status, "control: once the entry has passed: %s", body)
+	assert.True(t, r.accepted(fresh), "and the root it issues is valid")
+}
+
+func TestARevocationOfARenewalBySerialHoldsOnceTheRetryWindowHasPassed(t *testing.T) {
+	r := newRenewalEnv(t)
+	op := r.operator
+	r.at(op.cert.NotAfter.Add(-identity.PersonRenewWindow).Add(time.Hour))
+	key := newKey(t)
+	got := r.renewedPerson(op, key)
+	status, body := r.do(http.MethodPost, "/v1/revoke", r.signedAt(r.rootID, identity.ActionRevoke, identity.RevokeRequest{Serial: identity.SerialOf(got.cert)}))
+	require.Equal(t, http.StatusOK, status, string(body))
+	require.False(t, r.accepted(got), "setup: root revoked the renewed certificate by serial")
+
+	r.at(r.clock.now().Add(23 * time.Hour))
+	assert.True(t, r.accepted(r.renewedPerson(op, key)), "control: within the window a lost answer is asked for again")
+	r.at(r.clock.now().Add(2 * time.Hour))
+	status, _ = r.renewPerson(op, key)
+	assert.Equal(t, http.StatusForbidden, status, "after it the old certificate's revocation refuses the retry")
+}
+
+func TestARenewalAnotherSignerIssuedAfterARevocationByNameIsRevokedWithItsLineage(t *testing.T) {
+	r := newRenewalEnv(t)
+	a, b := r.s, replicaAt(t, r.env, r.clock)
+	op := r.operator
+	r.at(op.cert.NotAfter.Add(-identity.PersonRenewWindow).Add(time.Hour))
+	syncAll(t, a, b)
+	status, body := r.revokePerson(r.rootID, op.cert.Subject.CommonName)
+	require.Equal(t, http.StatusOK, status, string(body))
+	r.at(r.clock.now().Add(5 * time.Second)) // orch's sync has not yet carried the entry to B
+	key := newKey(t)
+	issued, err := b.RenewPerson(r.signedAt(op, identity.ActionRenewPerson, identity.PersonRenewal{CSR: csrFor(t, key)}))
+	require.NoError(t, err, "setup: B has not had the revocation")
+	renewed := parseCert(t, issued.Certificate)
+	require.True(t, renewed.NotBefore.After(op.cert.NotBefore), "setup: issued after the cutoff")
+	since, err := identity.PersonSince(renewed)
+	require.NoError(t, err)
+	assert.True(t, since.Equal(op.cert.NotBefore), "the renewal carries the lineage of the certificate it renews")
+	syncAll(t, a, b)
+	for name, sg := range map[string]*signer.Signer{"A": a, "B": b} {
+		_, err = sg.RevokePerson(r.signedAt(person{key: key, cert: renewed}, identity.ActionRevokePerson, identity.PersonRevokeRequest{Name: "nobody"}))
+		assert.ErrorIs(t, err, identity.ErrRevoked, "%s refuses the renewal B issued after the cutoff", name)
+	}
+	r.at(r.clock.now().Add(2 * time.Minute))
+	fresh := r.issueAt(identity.RoleOperator, op.cert.Subject.CommonName)
+	assert.True(t, r.accepted(fresh), "control: root's issue after the revocation begins a lineage of its own")
+}
+
+func TestTwoRenewalsOfOneCertificateAtTwoSignersAreLoggedAndEachHolderAsksAgainForItsOwnKey(t *testing.T) {
+	r := newRenewalEnv(t)
+	var logged bytes.Buffer
+	a, b := r.s, replicaAt(t, r.env, r.clock, slog.New(slog.NewTextHandler(&logged, nil)))
+	op := r.operator
+	r.at(op.cert.NotAfter.Add(-identity.PersonRenewWindow).Add(time.Hour))
+	syncAll(t, a, b)
+	renewAt := func(s *signer.Signer, key *ecdsa.PrivateKey) error {
+		_, err := s.RenewPerson(r.signedAt(op, identity.ActionRenewPerson, identity.PersonRenewal{CSR: csrFor(t, key)}))
+		return err
+	}
+	k1, k2 := newKey(t), newKey(t)
+	require.NoError(t, renewAt(a, k1))
+	require.NoError(t, renewAt(b, k2), "setup: B has not had A's list")
+	require.NotContains(t, logged.String(), "renewed for two keys", "control: one renewal at B alone")
+	syncAll(t, a, b)
+	assert.Contains(t, logged.String(), "renewed for two keys", "the merge shows a copy of the file in another hand")
+	for range 10 {
+		assert.NoError(t, renewAt(a, k1), "the holder's retry for its own key")
+	}
+	status, _ := r.renewPerson(op, newKey(t))
+	assert.Equal(t, http.StatusForbidden, status, "and a third key is refused")
 }

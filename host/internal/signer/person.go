@@ -10,9 +10,10 @@ import (
 	"github.com/garamsh/naru/lib/identity"
 )
 
-// personRenewNonce is the prefix of the nonce a person's renewal from the certificate of serial
-// spends; the thumbprint of the new key follows it (ADR 0124).
-func personRenewNonce(serial string) string { return "renew-person:" + serial + ":" }
+// personRetryWindow bounds how long a renewal is answered again for its key, the time a person has
+// to ask again for a lost answer (ADR 0124 item 3). After it the old certificate's revocation
+// refuses the request, so a revocation of the renewal by serial holds.
+const personRetryWindow = 24 * time.Hour
 
 // RenewPerson issues a person, root, an operator, a reader or an automation, a further certificate
 // for a request signed with its current one in the last identity.PersonRenewWindow of its life, for
@@ -20,12 +21,14 @@ func personRenewNonce(serial string) string { return "renew-person:" + serial + 
 // is valid a year.
 //
 // A certificate renews once, and its renewal revokes it: in one signing of the list the signer takes
-// renew-person:<serial>:<the new key's thumbprint> as a nonce until the certificate would have
-// expired, and puts the serial on the list, so a copy of the old file renews nothing and is refused
-// everywhere the list reaches. A person whose answer was lost asks again with the same request: the
-// nonce names its new key, so a request for that key is issued again though the certificate that
-// signed it is revoked, and one for any other key is 403. A certificate revoked otherwise, or a
-// person revoked by name, renews nothing.
+// renew-person:<serial>:<the new key's thumbprint> as a nonce for personRetryWindow, or until the
+// certificate would have ended if that is sooner, and puts the serial on the list, so a copy of the
+// old file renews nothing and is refused everywhere the list reaches. A person whose answer was lost
+// asks again within that window with the same request: the nonce names its new key, so a request
+// for that key is issued again though the certificate that signed it is revoked, and one for any
+// other key is 403. A certificate revoked otherwise, or a person revoked by name, renews nothing.
+// The new certificate carries the lineage of the one it renews (identity.PersonSince), so a
+// revocation of the person by name revokes it whenever and wherever it was issued.
 func (s *Signer) RenewPerson(signed []byte) (identity.Issued, error) {
 	a, err := s.ready()
 	if err != nil {
@@ -63,6 +66,10 @@ func (s *Signer) RenewPerson(signed []byte) (identity.Issued, error) {
 	if err != nil {
 		return identity.Issued{}, fmt.Errorf("%w: %w", ErrBadRequest, err)
 	}
+	since, err := identity.PersonSince(cert)
+	if err != nil {
+		return identity.Issued{}, err
+	}
 
 	if renewHook != nil {
 		renewHook()
@@ -76,15 +83,14 @@ func (s *Signer) RenewPerson(signed []byte) (identity.Issued, error) {
 	if err := cur.crl.CheckPerson(cert); err != nil {
 		return identity.Issued{}, err
 	}
-	prefix := personRenewNonce(who.Serial)
-	renewedFor, renewed := cur.crl.UsedPrefix(prefix, now)
-	switch {
-	case renewed && renewedFor != jkt:
-		return identity.Issued{}, fmt.Errorf("%w: serial %s renewed for another key", ErrRenewed, who.Serial)
-	case !renewed && cur.crl.Revokes(who.Serial):
-		return identity.Issued{}, fmt.Errorf("%w: serial %s", identity.ErrRevoked, who.Serial)
+	nonce := identity.PersonRenewalNonce(who.Serial, jkt)
+	renewed := cur.crl.LiveNonce(nonce, now)
+	// A renewal lists the serial it renewed in the same signing as its nonce, so a certificate that
+	// renewed for another key is revoked, and only the key its own nonce names is answered again.
+	if !renewed && cur.crl.Revokes(who.Serial) {
+		return identity.Issued{}, fmt.Errorf("%w: serial %s, renewed or revoked", identity.ErrRevoked, who.Serial)
 	}
-	issued, err := issueLeaf(cur.operator, now, who.Subject, who.Role, csr.PublicKey, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, nil)
+	issued, err := issueLeafSince(cur.operator, now, now.AddDate(certificateYears, 0, 0), since, who.Subject, who.Role, csr.PublicKey, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, nil)
 	if err != nil {
 		return identity.Issued{}, err
 	}
@@ -92,7 +98,11 @@ func (s *Signer) RenewPerson(signed []byte) (identity.Issued, error) {
 	files := []stagedFile{{issuedFile, next.marshalIssued()}}
 	if !renewed {
 		crl := cur.successor(now)
-		crl.Nonces[prefix+jkt] = who.NotAfter
+		retry := now.Add(personRetryWindow)
+		if who.NotAfter.Before(retry) {
+			retry = who.NotAfter
+		}
+		crl.Nonces[nonce] = retry
 		crl.Serials = slices.Sorted(slices.Values(append(crl.Serials, who.Serial)))
 		if err := next.signCRL(crl); err != nil {
 			return identity.Issued{}, err

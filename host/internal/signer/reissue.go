@@ -62,6 +62,11 @@ func (s *Signer) ReissueRoot(signed []byte) (identity.Issued, error) {
 	if cur.crl.Used(req.Nonce, now) {
 		return identity.Issued{}, fmt.Errorf("%w: its nonce was seen", ErrReplay)
 	}
+	// A revocation of root by name that a signer whose clock is ahead set would refuse the root
+	// issued below at once, so the request is refused while that entry stands.
+	if at, ok := cur.crl.People["root"]; ok && !now.Add(-notBeforeBackoff).Truncate(time.Second).After(at) {
+		return identity.Issued{}, fmt.Errorf("%w: root is revoked by name until %s, ask again after it", ErrRootRevokedAhead, at.UTC().Format(time.RFC3339))
+	}
 
 	old := slices.Sorted(func(yield func(string) bool) {
 		for serial, role := range cur.issued {
