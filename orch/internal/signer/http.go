@@ -31,8 +31,15 @@ var ErrInvalid = errors.New("the signer refused a malformed request")
 // restore from a bundle older than the host's certificate: answered 409.
 var ErrUnknownHost = errors.New("the signer holds no record of the host's certificate")
 
-// signerUnknownHost is the message naru-signer answers such a request with.
-const signerUnknownHost = "the signer holds no certificate for this host"
+// ErrUnknownOrch is an orch member's request for a serial the signer holds no record of, answered
+// 409: a member's renewals are recorded only at the signer that issued them (ADR 0123).
+var ErrUnknownOrch = errors.New("the signer holds no record of the orch member's certificate")
+
+// signerUnknownHost and signerUnknownOrch are the messages naru-signer answers such requests with.
+const (
+	signerUnknownHost = "the signer holds no certificate for this host"
+	signerUnknownOrch = "the signer holds no certificate for this orch member"
+)
 
 // Client calls the signer over its unix socket.
 type Client struct {
@@ -106,6 +113,8 @@ func (c *Client) do(ctx context.Context, method, path string, in []byte) ([]byte
 		return nil, fmt.Errorf("%w: %s", identity.ErrOrchNotDue, msg)
 	case resp.StatusCode == http.StatusConflict && bytes.Contains(msg, []byte(signerUnknownHost)):
 		return nil, fmt.Errorf("%w: %s", ErrUnknownHost, msg)
+	case resp.StatusCode == http.StatusConflict && bytes.Contains(msg, []byte(signerUnknownOrch)):
+		return nil, fmt.Errorf("%w: %s", ErrUnknownOrch, msg)
 	case resp.StatusCode/100 != 2:
 		return nil, fmt.Errorf("the signer answered %d: %s", resp.StatusCode, bytes.TrimSpace(raw))
 	}
@@ -197,7 +206,7 @@ func (c *Client) RenewOrch(ctx context.Context, signed []byte) (identity.Issued,
 
 // RetireOrch passes a retire this orch member signed with its renewed certificate, which revokes
 // the member's other certificates (ADR 0123). A serial the signer holds no record of is
-// ErrUnknownHost.
+// ErrUnknownOrch.
 func (c *Client) RetireOrch(ctx context.Context, signed []byte) error {
 	_, err := c.do(ctx, http.MethodPost, "/v1/orch-retire", signed)
 	return err

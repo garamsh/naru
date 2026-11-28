@@ -188,6 +188,10 @@ func TestAnOrchMembersRenewalAndRetireReachTheirRoutesAsSignedAndANotDueIsKept(t
 	_, err = c.RenewOrch(t.Context(), []byte(`{}`))
 	require.NotErrorIs(t, err, identity.ErrOrchNotDue, "another conflict is not a renewal before its time")
 
-	body = "the signer holds no certificate for this host: serial 0b is not one of orch-1's"
-	require.ErrorIs(t, c.RetireOrch(t.Context(), []byte(`{}`)), signer.ErrUnknownHost, "a serial the signer does not hold")
+	body = "the signer holds no certificate for this orch member: serial 0b is not one of orch-1's"
+	require.ErrorIs(t, c.RetireOrch(t.Context(), []byte(`{}`)), signer.ErrUnknownOrch, "a serial the signer does not hold")
+	body = "a later certificate of this orch member supersedes the one that signed: serial 0c, after 0b"
+	err = c.RetireOrch(t.Context(), []byte(`{}`))
+	require.Error(t, err)
+	require.NotErrorIs(t, err, signer.ErrUnknownOrch, "control: another conflict is kept")
 }

@@ -365,7 +365,7 @@ func TestARetireThatFailsIsKeptAndTriedAtEachCheckAndOneForAnUnknownSerialIsDrop
 	assert.NoFileExists(t, retirePath(r))
 
 	require.NoError(t, os.WriteFile(retirePath(r), []byte(identity.SerialOf(leaf)+"\n"), 0o600))
-	r.signer.retire = fmt.Errorf("%w: serial %s is not one of orch-1's", signer.ErrUnknownHost, identity.SerialOf(leaf))
+	r.signer.retire = fmt.Errorf("%w: serial %s is not one of orch-1's", signer.ErrUnknownOrch, identity.SerialOf(leaf))
 	require.NoError(t, w.Check(t.Context()))
 	assert.NoFileExists(t, retirePath(r), "a serial the signer holds no record of is dropped")
 

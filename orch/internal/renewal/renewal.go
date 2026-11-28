@@ -332,7 +332,7 @@ func (r *Renewer) retirePending(ctx context.Context, pair *tls.Certificate) erro
 		return err
 	}
 	if err := r.c.Signer.RetireOrch(ctx, signed); err != nil {
-		if errors.Is(err, signer.ErrUnknownHost) {
+		if errors.Is(err, signer.ErrUnknownOrch) {
 			// The signer holds no record of the serial, as after a restore from a bundle older
 			// than the renewal: no retire it can do will succeed.
 			r.c.log().Warn("the signer does not know the member's certificate, so its retire is dropped", "serial", identity.SerialOf(pair.Leaf), "err", err.Error())
