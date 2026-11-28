@@ -2,33 +2,41 @@
 
 Bring the signer and orch back on blank control hosts from the signer's bundle and orch's sealed snapshot, after every control host lost its disk. It does not replace one member of a running cluster (a member that stays out rejoins by itself, [ADR 0088](../architecture/adr/0088-orch-compacts-defragments-and-bounds-its-etcd-by-a-share-of-the-data-disk-drops-events-by-age-removes-a-member-that-stays-out-for-it-to-rejoin-empty-and-init-grows-the-data-file-system-to-its-disk.md)). The designs are [signer.md](../architecture/signer.md) (bundle and restore) and [orch.md](../architecture/orch.md) (snapshots and restore, [ADR 0053](../architecture/adr/0053-a-member-started-with-restore-serves-only-a-snapshot-upload-and-the-operator-sends-it-the-plain-snapshot-and-the-other-members-join-it-as-new-members.md)).
 
-`<admin>` is root's encrypted person file, `<passphrase file>` holds its passphrase, and `<recovery key>` is the file `naructl orch init` wrote ([first-hosts.md](./first-hosts.md), step 1) with `<recovery passphrase file>` for it. The orch commands take `--orch-url` and `--orch-ca` and the signer commands `--socket` or `--config`, as in first-hosts.md. `TestFleet_RestoresTheControlHostsFromTheSignersBundleAndOrchsSealedSnapshot` (`tooling/qemu/tests/orch_fleet_test.go`) runs steps 2 to 5 on three QEMU control hosts that all lost their disks.
+`<admin>` is root's encrypted person file, `<passphrase file>` holds its passphrase, and `<recovery key>` is the file `naructl orch init` wrote ([first-hosts.md](./first-hosts.md), step 1) with `<recovery passphrase file>` for it. The orch commands take `--orch-url` and `--orch-ca`, and the signer commands reach a control host's Node API with `--host-ca <host authority>` and `--endpoint <address>`, as in first-hosts.md. `TestFleet_RestoresTheControlHostsFromTheSignersBundleAndOrchsSealedSnapshot` (`tooling/qemu/tests/orch_fleet_test.go`) runs steps 2 to 5 on three QEMU control hosts that all lost their disks.
 
 ## 1. Keep the two things the recovery needs
 
-Do this while the control plane is healthy, and again after any change of the signer's authorities or operators. The recovery key and its passphrase are kept apart from the control hosts until step 2.
+Do this while the control plane is healthy, and again after any change of the signer's authorities or operators. The recovery key and its passphrase are kept apart from the control hosts until step 3.
 
 ```
-naructl signer bundle --admin <admin> --passphrase-file <passphrase file> --config <signer config> --out <bundle>
+naructl signer bundle --admin <admin> --passphrase-file <passphrase file> --host-ca <host authority> --endpoint <address> --out <bundle>
 naructl orch backup --orch-url <orch URL> --orch-ca <orch CA> --identity <admin> --passphrase-file <passphrase file> --out <sealed snapshot>
 ```
 
 The bundle holds every authority key sealed to the recovery key. The snapshot is sealed to the recovery key too; orch also takes one every 6 hours on each member into `/var/lib/naru/orch/snapshots`, and `orch backup` fetches a fresh one. Both files are copied off the control hosts.
 
-## 2. Boot the control hosts blank
+## 2. Sign the restore of host 1's signer
 
-Each control host keeps its user-data and gets a blank data disk. Host 1 boots without `spec.orch` and without `spec.signer.bootstrap`: it is restored, not bootstrapped. Hosts 2 and 3 boot with `spec.signer.replica` and no `spec.orch`. Host 1's user-data carries the recovery key and its passphrase as two files (`spec.files`, mode `0600`, owner `6001`, the signer's user), which step 3 names by path. This is the way the fleet test runs and the way this release supports.
-
-**The risk.** Both files are in the user-data, which stays readable on the host until it is wiped: whoever can read it holds the recovery key and the passphrase, and so every authority key in the bundle and every sealed snapshot. The user-data of step 4 (the one with `spec.orch` and `restore: true`) leaves the two recovery files out, since step 3 is done by then. The files are written to tmpfs, and replacing the user-data makes init discard the stored configuration whose base no longer matches ([ADR 0018](../architecture/adr/0018-a-nodes-configuration-is-a-base-and-numbered-revisions-stored-on-the-data-disk-and-changed-by-merge-patch.md) item 10), so the files leave the host at that boot. Delete the user-data of this step wherever it was kept, and keep it off shared disks and out of version control. Do not wipe host 1 with `naructl reset`: `data` and `all` remove the restored signer and orch from its data disk. A production means that does not leave the key on the host is required before 0.1.0-rc and is tracked in [#324](https://github.com/garamsh/naru/issues/324).
-
-## 3. Restore the signer on host 1
+The signer of a blank control host restores itself at its start, from its user-data ([ADR 0127](../architecture/adr/0127-a-blank-signer-restores-itself-at-its-start-from-spec-signer-restore-for-roots-offline-request-bound-to-the-bundle-the-host-a-day-and-one-use-superseding-adr-0040-in-part.md)). Root signs the request for it on the workstation, for host 1's name (`metadata.name`, `naru-<name>`):
 
 ```
-naructl signer restore --admin <admin> --passphrase-file <passphrase file> --bundle <bundle> \
-  --recovery-key <path on the host> --recovery-passphrase-file <path on the host> --config <signer config>
+naructl signer restore --admin <admin> --passphrase-file <passphrase file> --bundle <bundle> --host-id naru-<name> --ttl 1h --out <restore request>
 ```
 
-The paths are the two files of step 2, read on the host. The certificates issued before the loss verify against the restored authorities, so the hosts and operators keep their pairs.
+It prints `naructl: wrote root's restore request for <bundle> on naru-<name> to <restore request>; it expires in 1h0m0s and restores once`. The request names the bundle's SHA-256, the host and a nonce. The signer refuses it for another bundle or host, after it expires, with more than 24 hours left, and a second time: the restore spends the nonce. Sign it shortly before step 3, with a `--ttl` that covers the boot.
+
+## 3. Boot the control hosts blank, host 1 restoring its signer
+
+Each control host keeps its user-data and gets a blank data disk. Hosts 2 and 3 boot with `spec.signer.replica` and no `spec.orch`. Host 1 boots without `spec.orch` and without `spec.signer.bootstrap`, with `spec.signer.restore`:
+
+```
+naructl gen node ... --signer --signer-restore-bundle <bundle> --signer-restore-authorisation <restore request> \
+  --signer-restore-recovery-key /run/recovery/recovery.key --signer-restore-passphrase-file /run/recovery/recovery.pass
+```
+
+and with the recovery key and its passphrase as two `spec.files` at those paths, mode `0600`, owner `6001` (the signer's user). Before it serves, the signer checks root's request, opens the bundle with the recovery key, and fills its directory; its log says `restored the authorities from a bundle`. A refused restore restores nothing: the log line `naru-signer failed` gives the reason after `restored nothing:`, and the signer serves no authorities until a corrected user-data boots. The certificates issued before the loss verify against the restored authorities, so the hosts and operators keep their pairs, and host 1's signer issues its Node the certificate its Node API serves, so root reaches it with `--host-ca` and `--endpoint` again. This is the way the fleet test runs and the way this release supports.
+
+**The risk.** Both recovery files are in the user-data, which stays readable on the host until it is wiped: whoever can read it holds the recovery key and the passphrase, and so every authority key in the bundle and every sealed snapshot. The user-data of step 4 (the one with `spec.orch` and `restore: true`) leaves out the two recovery files and `spec.signer.restore`, since the signer is restored by then. The files are written to tmpfs, and replacing the user-data makes init discard the stored configuration whose base no longer matches ([ADR 0018](../architecture/adr/0018-a-nodes-configuration-is-a-base-and-numbered-revisions-stored-on-the-data-disk-and-changed-by-merge-patch.md) item 10), so the files leave the host at that boot. Delete the user-data of this step wherever it was kept, and keep it off shared disks and out of version control. Do not wipe host 1 with `naructl reset`: `data` and `all` remove the restored signer and orch from its data disk. A production means that does not leave the key on the host is required before 0.1.0-rc and is tracked in [#324](https://github.com/garamsh/naru/issues/324).
 
 ## 4. Restore orch on host 1
 
