@@ -127,3 +127,59 @@ func TestAnOrchRenewalRacingARevocationIssuesNothing(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, status, "the revocation that landed first ends the renewal: %s", body)
 	require.True(t, revoked, "setup: the revocation ran between the verification and the issue")
 }
+
+func (r *renewalEnv) revokeOrch(p person, name string) (int, identity.OrchSerials) {
+	r.t.Helper()
+	status, body := r.do(http.MethodPost, "/v1/revoke-orch", r.signedAt(p, identity.ActionRevokeOrch, identity.OrchSerialsRequest{Name: name}))
+	var got identity.OrchSerials
+	if status == http.StatusOK {
+		require.NoError(r.t, json.Unmarshal(body, &got))
+	}
+	return status, got
+}
+
+func TestRevokingAnOrchMemberByNameEndsTheRenewalsItsKnownSerialLeftValid(t *testing.T) {
+	r := newOrchRenewalEnv(t, true)
+	reader := r.issue(identity.RoleReader, "rita")
+	old := r.host.cert
+	r.at(old.NotAfter.Add(-identity.OrchRenewWindow).Add(time.Hour))
+	stolen := r.renewedOrch(r.host)
+
+	status, body := r.do(http.MethodPost, "/v1/revoke", r.signedAt(r.operator, identity.ActionRevoke, identity.RevokeRequest{Serial: identity.SerialOf(old)}))
+	require.Equal(t, http.StatusOK, status, string(body))
+	assert.False(t, r.revoked(identity.SerialOf(stolen.cert)), "control: revoking the serial the operator knows leaves the renewal issued from it")
+
+	status, got := r.revokeOrch(r.operator, "orch-1")
+	require.Equal(t, http.StatusOK, status)
+	assert.True(t, r.revoked(identity.SerialOf(stolen.cert)), "revoking the member by name revokes the renewal too")
+	assert.Equal(t, identity.OrchSerials{Name: "orch-1", Serials: []identity.HostSerial{{Serial: identity.SerialOf(old), Revoked: true}, {Serial: identity.SerialOf(stolen.cert), Revoked: true}}}, got)
+	status, again := r.revokeOrch(r.operator, "orch-1")
+	require.Equal(t, http.StatusOK, status)
+	assert.Equal(t, got, again, "a retry changes nothing")
+	status, _ = r.revokeOrch(r.operator, "orch-2")
+	assert.Equal(t, http.StatusConflict, status, "a member the signer holds no serial for")
+	status, _ = r.revokeOrch(reader, "orch-1")
+	assert.Equal(t, http.StatusForbidden, status, "a reader revokes no member")
+
+	r.at(stolen.cert.NotAfter.Add(-identity.OrchRenewWindow).Add(time.Hour))
+	status, _ = r.renewOrch(stolen, stolen.key)
+	assert.Equal(t, http.StatusForbidden, status, "and the renewal renews nothing")
+}
+
+func TestARetireSignedByAnOlderCertificateIsRefusedWhileALaterOneIsValid(t *testing.T) {
+	r := newOrchRenewalEnv(t, true)
+	r.at(r.host.cert.NotAfter.Add(-identity.OrchRenewWindow).Add(time.Hour))
+	renewed := r.renewedOrch(r.host)
+	assert.Equal(t, http.StatusConflict, r.retireOrch(r.host), "a holder of the older pair cannot revoke the renewal")
+	assert.False(t, r.revoked(identity.SerialOf(renewed.cert)))
+	require.Equal(t, http.StatusOK, r.retireOrch(renewed), "control: the renewal retires the older one")
+	assert.True(t, r.revoked(identity.SerialOf(r.host.cert)))
+}
+
+func TestARetireForASerialTheSignerHoldsNoRecordOfIs409(t *testing.T) {
+	r := newOrchRenewalEnv(t, false)
+	assert.Equal(t, http.StatusConflict, r.retireOrch(r.host), "a certificate the signer issued before orchs.json and never renewed")
+	r.at(r.host.cert.NotAfter.Add(-identity.OrchRenewWindow).Add(time.Hour))
+	renewed := r.renewedOrch(r.host)
+	assert.Equal(t, http.StatusOK, r.retireOrch(renewed), "control: once its renewal recorded it")
+}

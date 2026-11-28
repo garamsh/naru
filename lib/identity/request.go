@@ -51,6 +51,9 @@ const (
 	// and ActionRetireOwnOrch by the renewed one to revoke the member's others (ADR 0123).
 	ActionRenewOrch     = "renew-orch"
 	ActionRetireOwnOrch = "retire-own-orch"
+	// ActionRevokeOrch is signed by root or an operator to revoke every serial a signer holds for
+	// an orch member (ADR 0123).
+	ActionRevokeOrch = "revoke-orch"
 )
 
 // OrchRenewWindow is the end of an orch certificate's life in which the member renews it. Each
@@ -231,6 +234,19 @@ type HostSerial struct {
 // the host, as the revocation list stands once the call is done.
 type HostSerials struct {
 	HostID  string       `json:"hostID"`
+	Serials []HostSerial `json:"serials"`
+}
+
+// OrchSerialsRequest is the body of ActionRevokeOrch: the orch member whose serials the signer
+// revokes whole.
+type OrchSerialsRequest struct {
+	Name string `json:"name"`
+}
+
+// OrchSerials is the answer to ActionRevokeOrch: every serial the signer holds for the member, as
+// the revocation list stands once the call is done.
+type OrchSerials struct {
+	Name    string       `json:"name"`
 	Serials []HostSerial `json:"serials"`
 }
 

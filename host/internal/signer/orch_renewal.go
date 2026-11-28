@@ -101,7 +101,8 @@ func (s *Signer) RenewOrch(signed []byte) (identity.Issued, error) {
 
 // RetireOwnOrch revokes every serial the signer holds for an orch member but the one of the
 // certificate that signed the request: the member's renewed certificate, which it signs with once
-// it serves with it (ADR 0123). A repeat changes nothing.
+// it serves with it (ADR 0123). A repeat changes nothing. A certificate the member holds a later,
+// unrevoked one beside is refused, so a holder of an older pair cannot revoke the renewal.
 func (s *Signer) RetireOwnOrch(signed []byte) error {
 	var body struct{}
 	who, err := s.authoriseOrch(signed, identity.ActionRetireOwnOrch, &body)
@@ -112,8 +113,14 @@ func (s *Signer) RetireOwnOrch(signed []byte) error {
 	defer s.mu.Unlock()
 	cur := s.auth
 	held := cur.orchs[who.Subject]
-	if !slices.Contains(held, who.Serial) {
-		return fmt.Errorf("%w: serial %s is not one of %s's", ErrUnknownHost, who.Serial, who.Subject)
+	at := slices.Index(held, who.Serial)
+	if at < 0 {
+		return fmt.Errorf("%w: serial %s is not one of %s's", ErrUnknownOrch, who.Serial, who.Subject)
+	}
+	for _, later := range held[at+1:] {
+		if !cur.crl.Revokes(later) {
+			return fmt.Errorf("%w: serial %s, after %s", ErrSuperseded, later, who.Serial)
+		}
 	}
 	if len(held) == 1 {
 		return nil
@@ -136,4 +143,64 @@ func (s *Signer) RetireOwnOrch(signed []byte) error {
 	s.auth = next
 	s.log.Info("retired an orch member's earlier certificates", "name", who.Subject, "kept", who.Serial, "revoked", revoke, "seq", crl.Seq)
 	return nil
+}
+
+// RevokeOrch puts every serial the signer holds for the orch member a request root or an operator
+// signed names on the revocation list, in one signing under the lock every revocation and renewal
+// takes, and returns the serials as the list then stands (ADR 0123). The renewals among them are
+// recorded only at the signer that issued them, the member's own, so the operator asks every
+// signer. The member keeps its record, so a serial already revoked, or a retry, changes nothing;
+// a member the signer holds no serial for is 409.
+func (s *Signer) RevokeOrch(signed []byte) (identity.OrchSerials, error) {
+	var req identity.OrchSerialsRequest
+	who, _, err := s.authorise(signed, identity.ActionRevokeOrch, &req, identity.RoleRoot, identity.RoleOperator)
+	if err != nil {
+		return identity.OrchSerials{}, err
+	}
+	if !namePattern.MatchString(req.Name) {
+		return identity.OrchSerials{}, fmt.Errorf("%w: orch member %q", ErrBadRequest, req.Name)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur := s.auth
+	held, err := cur.orchSerials(req.Name)
+	if err != nil {
+		return identity.OrchSerials{}, err
+	}
+	var revoke []string
+	for _, h := range held.Serials {
+		if !h.Revoked {
+			revoke = append(revoke, h.Serial)
+		}
+	}
+	if len(revoke) == 0 {
+		return held, nil
+	}
+	next := *cur
+	crl := cur.successor(s.now())
+	crl.Serials = slices.Sorted(slices.Values(slices.Concat(crl.Serials, revoke)))
+	if err := next.signCRL(crl); err != nil {
+		return identity.OrchSerials{}, err
+	}
+	if err := commitFiles(s.dir, []stagedFile{{crlFile, next.crlSigned}}); err != nil {
+		return identity.OrchSerials{}, err
+	}
+	s.auth = &next
+	s.log.Info("revoked an orch member's certificates", "name", req.Name, "revoked", revoke, "seq", crl.Seq,
+		"revoked_by", who.Subject, "revoked_by_serial", who.Serial)
+	return next.orchSerials(req.Name)
+}
+
+// orchSerials lists the serials held for the orch member name, refusing a member with none.
+func (a *authorities) orchSerials(name string) (identity.OrchSerials, error) {
+	held := a.orchs[name]
+	if len(held) == 0 {
+		return identity.OrchSerials{}, fmt.Errorf("%w: %s", ErrUnknownOrch, name)
+	}
+	out := identity.OrchSerials{Name: name, Serials: make([]identity.HostSerial, 0, len(held))}
+	for _, serial := range held {
+		out.Serials = append(out.Serials, identity.HostSerial{Serial: serial, Revoked: a.crl.Revokes(serial)})
+	}
+	return out, nil
 }
