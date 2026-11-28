@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/garamsh/naru/lib/init/extension"
 	"github.com/garamsh/naru/lib/wire"
 	"github.com/garamsh/naru/tooling/qemu/internal/fixture"
 	"github.com/garamsh/naru/tooling/qemu/internal/naructl"
@@ -388,9 +389,11 @@ func TestNode_ARefusedUpgradeThatCarriedAnExtensionLeavesOrchAnsweringFromTheOld
 	r := ctl(admin, "upgrade", "--bundle", bundle, "--sums", sums)
 
 	require.NoError(t, r.Err, r.refusal())
-	staged := extensionRows(t, admin)
-	require.Contains(t, staged, refusedSHA, "the upgrade stored the refused image before the reboot")
-	require.Contains(t, staged, old, "the old image is still stored before the reboot")
+	// The Node reboots as soon as it has answered, which ends its QEMU process: what the upgrade stored
+	// is read from the data disk then, not from the Node API, which a reboot may already have stopped.
+	staged := storedExtensionsAfterTheReboot(t, f.node(1))
+	require.Contains(t, staged, refusedSHA+".sqfs", "the upgrade stored the refused image before the reboot")
+	require.Contains(t, staged, old+".sqfs", "the old image is still stored before the reboot")
 	awaitRestarting(t, f.node(1), "the Node is back on its version and has rolled the upgrade back", func() bool {
 		s, err := statusOf(tool, admin)
 		return err == nil && s.Version == want && s.Slot == "default" && strings.Contains(s.Outcome, "rolled back")
@@ -401,6 +404,22 @@ func TestNode_ARefusedUpgradeThatCarriedAnExtensionLeavesOrchAnsweringFromTheOld
 		return err == nil && rows[old] != nil && rows[old][len(rows[old])-1] == "/usr/lib/naru/extensions/naru-orch" && !refusedStored
 	})
 	awaitOrch(t, f)
+}
+
+// storedExtensionsAfterTheReboot waits for the Node's QEMU process to end, as a reboot ends it, and
+// returns the names in its extension store on the data disk: <sha256>.sqfs and its manifest.
+func storedExtensionsAfterTheReboot(t *testing.T, nd *node.Node) []string {
+	t.Helper()
+	select {
+	case <-nd.Done():
+	case <-time.After(bootTimeout):
+		t.Fatal("the Node did not reboot for the upgrade")
+	}
+	snap, err := nd.SnapshotData(filepath.Join(t.TempDir(), "data.img"))
+	require.NoError(t, err)
+	names, err := snap.List(extension.Dir)
+	require.NoError(t, err)
+	return names
 }
 
 func TestNode_UpgradeOfAHostWhoseRevisionZeroPinsAnExtensionIsRefusedUpFrontWithTheStepAndRollsBackNothing(t *testing.T) {
