@@ -1,6 +1,7 @@
 package renewal_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -534,4 +535,30 @@ func TestAMemberStoresAReSigningOfTheHostAuthorityItHoldsInHostCAAlone(t *testin
 	b, err := os.ReadFile(r.cfg.Store)
 	require.NoError(t, err)
 	assert.Equal(t, pemOf(resigned), b, "the host authority's re-signing, which the host client verifies hosts against")
+}
+
+func TestAFirstCertificateThatWillBeRefusedIsLoggedAsAnErrorWithItsRemedy(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(r *rig)
+		err   bool
+	}{
+		{"revoked, as after a reset of the data disk", func(r *rig) { r.revs.serials[identity.SerialOf(r.first)] = true }, true},
+		{"ended", func(r *rig) { r.now = r.first.NotAfter.Add(time.Hour) }, true},
+		{"control: good", func(*rig) {}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			var logged bytes.Buffer
+			r.cfg.Log = slog.New(slog.NewTextHandler(&logged, nil))
+			tc.setup(r)
+			require.NoError(t, renewal.Prepare(t.Context(), r.cfg), "the member starts all the same")
+			if tc.err {
+				assert.Contains(t, logged.String(), "level=ERROR")
+				assert.Contains(t, logged.String(), "spec.orch.certificate")
+			} else {
+				assert.NotContains(t, logged.String(), "level=ERROR")
+			}
+		})
+	}
 }

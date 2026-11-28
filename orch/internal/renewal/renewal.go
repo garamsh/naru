@@ -117,6 +117,7 @@ func Prepare(ctx context.Context, c Config) error {
 		if err := atomicfile.Write(c.CertFile, first, 0o600); err != nil {
 			return err
 		}
+		c.warnUnusable(ctx, firstPair.Leaf)
 	}
 	etcdCA, err := c.orchAuthority(firstPair.Leaf)
 	if err != nil {
@@ -152,6 +153,24 @@ func (c Config) orchAuthority(leaf *x509.Certificate) ([]byte, error) {
 		return nil, fmt.Errorf("%s holds no authority of the member's certificate", c.CA)
 	}
 	return out, nil
+}
+
+// warnUnusable logs at error level, with the remedy, a first certificate peers and hosts will
+// refuse: one that has ended, or one the list revokes, as after a reset of the data disk lost the
+// renewal that retired it. The member starts all the same, so the operator can see it.
+func (c Config) warnUnusable(ctx context.Context, first *x509.Certificate) {
+	why := ""
+	if !c.now().Before(first.NotAfter) {
+		why = "it has ended"
+	} else if c.Revocations != nil {
+		if err := c.Revocations.Check(ctx, [][]*x509.Certificate{{first}}); errors.Is(err, identity.ErrRevoked) {
+			why = "the revocation list holds it"
+		}
+	}
+	if why != "" {
+		c.log().Error("the member's first certificate will be refused: have the signer issue a new one (POST /v1/orch, naructl orch issue) and place it in spec.orch.certificate",
+			"why", why, "serial", identity.SerialOf(first), "not_after", first.NotAfter)
+	}
 }
 
 // keep is why CertFile is not kept over first, or "" when it is. key is the PEM of Key.
