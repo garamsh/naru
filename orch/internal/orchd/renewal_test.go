@@ -54,4 +54,26 @@ func TestAMemberPresentsItsRenewedPairAndTrustsItsStoreFromTheNextHandshakeWitho
 	require.NoError(t, os.WriteFile(o.c.MemberStore(0), other.PEM(), 0o644))
 	_, err = o.c.Client(t, 0, &rita).Events(t.Context())
 	require.NoError(t, err, "control: the same caller, once the store holds its authority")
+
+	// The Machine API reads the store too: a caller under the store's authority completes the
+	// handshake that one under no authority the member holds does not.
+	stranger := orchtest.NewCA(t).Issue(t, "carol", identity.RoleCaller)
+	assert.Error(t, handshake(t, m.MachineAPIAddr(), o.c.CA, stranger), "an authority the member does not hold")
+	assert.NoError(t, handshake(t, m.MachineAPIAddr(), o.c.CA, other.Issue(t, "carol", identity.RoleCaller)), "control: the store's")
+}
+
+// handshake is the TLS handshake of a client that presents id to the listener at addr and trusts
+// ca, read once so that the server's verification of id is part of it.
+func handshake(t *testing.T, addr string, ca *orchtest.CA, id orchtest.Identity) error {
+	t.Helper()
+	conn, err := tls.Dial("tcp", addr, &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: ca.Pool(), Certificates: []tls.Certificate{id.TLS}})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := conn.Write([]byte("GET / HTTP/1.1\r\nHost: x\r\n\r\n")); err != nil {
+		return err
+	}
+	_, err = conn.Read(make([]byte, 1))
+	return err
 }

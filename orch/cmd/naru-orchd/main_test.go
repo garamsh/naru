@@ -40,3 +40,12 @@ func TestOrchPresentsItsRenewedPairToTheHostsUnlessTheOperatorNamesAnother(t *te
 	require.Equal(t, "/etc/other.crt", cert, "control: the operator's own pair")
 	require.Equal(t, "/etc/other.key", key)
 }
+
+func TestAMembersPoolsAreEachReadWithTheStoreAndEtcdsIsWarnedOfApart(t *testing.T) {
+	require.Equal(t, map[string][]string{"ca": {"ca.crt", "store.pem"}, "etcd-ca": {"etcd-ca.pem"}}, trustPools("ca.crt", "", "store.pem", "etcd-ca.pem"),
+		"no --host-ca: the hosts' authority is --ca's")
+	require.Equal(t, map[string][]string{"ca": {"ca.crt", "store.pem"}, "etcd-ca": {"etcd-ca.pem"}}, trustPools("ca.crt", "ca.crt", "store.pem", "etcd-ca.pem"),
+		"--host-ca naming --ca is the same pool")
+	require.Equal(t, map[string][]string{"ca": {"ca.crt", "store.pem"}, "host-ca": {"host-ca.crt", "store.pem"}, "etcd-ca": {"etcd-ca.pem"}},
+		trustPools("ca.crt", "host-ca.crt", "store.pem", "etcd-ca.pem"), "control: another --host-ca is a pool of its own")
+}
