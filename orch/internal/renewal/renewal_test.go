@@ -96,11 +96,17 @@ var serial int64 = 100
 // issue is a member certificate for pub, as the signer issues orch-1's.
 func (a *authority) issue(t *testing.T, cn string, pub *ecdsa.PublicKey, notBefore, notAfter time.Time) *x509.Certificate {
 	t.Helper()
+	return a.issueFor(t, cn, pub, notBefore, notAfter, x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth)
+}
+
+// issueFor is issue for the uses given.
+func (a *authority) issueFor(t *testing.T, cn string, pub *ecdsa.PublicKey, notBefore, notAfter time.Time, usages ...x509.ExtKeyUsage) *x509.Certificate {
+	t.Helper()
 	serial++
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: cn, OrganizationalUnit: []string{string(identity.RoleOrch)}},
 		NotBefore: notBefore, NotAfter: notAfter, KeyUsage: x509.KeyUsageDigitalSignature,
-		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}, DNSNames: []string{cn + ".example"},
+		ExtKeyUsage: usages, DNSNames: []string{cn + ".example"},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, a.certs[0], pub, a.key)
 	require.NoError(t, err)
@@ -115,10 +121,13 @@ type fakeSigner struct {
 	now   func() time.Time
 	mu    sync.Mutex
 	renew error
-	// otherKey, when set, issues the renewal for another key.
+	// otherKey, when set, issues the renewal for another key, and otherName for another member.
 	otherKey  bool
+	otherName bool
 	retire    error
 	forged    *x509.Certificate
+	// host, when set, is the host authority whose latest certificate is offered.
+	host      *authority
 	renewed   []string
 	retiredBy []string
 }
@@ -156,7 +165,11 @@ func (s *fakeSigner) RenewOrch(_ context.Context, signed []byte) (identity.Issue
 	if s.otherKey {
 		pub = &newKey(s.t).PublicKey
 	}
-	c := s.auth.issue(s.t, who.Subject, pub, s.now(), s.now().AddDate(1, 0, 0))
+	name := who.Subject
+	if s.otherName {
+		name = "orch-9"
+	}
+	c := s.auth.issue(s.t, name, pub, s.now(), s.now().AddDate(1, 0, 0))
 	s.renewed = append(s.renewed, who.Serial)
 	return identity.Issued{Certificate: c.Raw, Serial: identity.SerialOf(c)}, nil
 }
@@ -181,6 +194,9 @@ func (s *fakeSigner) Authorities(context.Context) (identity.Authorities, error) 
 	a := identity.Authorities{Orch: s.auth.certs[len(s.auth.certs)-1].Raw}
 	if s.forged != nil {
 		a.Host = s.forged.Raw
+	}
+	if s.host != nil {
+		a.Host = s.host.certs[len(s.host.certs)-1].Raw
 	}
 	return a, nil
 }
@@ -324,6 +340,10 @@ func TestPrepareKeepsARenewedCertificateOnlyWhenItIsAGoodPairThatEndsAfterTheFir
 		{"no later than the first", func(r *rig) []byte {
 			return pemOf(r.auth.issue(r.t, "orch-1", &r.key.PublicKey, r.first.NotBefore, r.first.NotAfter))
 		}, false},
+		{"for serving alone", func(r *rig) []byte {
+			c := r.auth.issueFor(r.t, "orch-1", &r.key.PublicKey, r.now, r.now.AddDate(1, 0, 0), x509.ExtKeyUsageServerAuth)
+			return pemOf(c, r.auth.certs[0])
+		}, false},
 		{"under another authority", func(r *rig) []byte {
 			return pemOf(newAuthority(r.t, r.first.NotBefore).issue(r.t, "orch-1", &r.key.PublicKey, r.now, r.now.AddDate(1, 0, 0)))
 		}, false},
@@ -365,6 +385,9 @@ func TestAMemberRenewsInItsLastNinetyDaysThenPresentsTheRenewalAndRetiresItsOthe
 	assert.Equal(t, []*x509.Certificate{resigned}, rest, "with the authority's certificate that ends last, the store's re-signing")
 	assert.Equal(t, []string{identity.SerialOf(leaf)}, r.signer.retiredBy, "the renewed certificate retires the others")
 	assert.NoFileExists(t, retirePath(r))
+	fi, err := os.Stat(r.cfg.CertFile)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm(), "the renewed pair is the member's alone")
 
 	require.NoError(t, w.Check(t.Context()))
 	assert.Len(t, r.signer.renewed, 1, "the renewed certificate is not due")
@@ -413,6 +436,7 @@ func TestARenewalTheMemberCannotUseChangesNothing(t *testing.T) {
 		}, false},
 		{"another refusal", func(r *rig) { r.signer.renew = errors.New("the signer answered 409: a conflict") }, true},
 		{"a certificate for another key", func(r *rig) { r.signer.otherKey = true }, true},
+		{"a certificate for another member", func(r *rig) { r.signer.otherName = true }, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t)
@@ -474,4 +498,40 @@ func TestARetireThatKeepsFailingDoesNotStopTheNextRenewal(t *testing.T) {
 	b, err := os.ReadFile(retirePath(r))
 	require.NoError(t, err)
 	assert.Equal(t, identity.SerialOf(second)+"\n", string(b), "the retire kept is the latest certificate's")
+}
+
+func TestARetireThatCannotBeKeptLeavesThePairAsItWas(t *testing.T) {
+	r := newRig(t)
+	require.NoError(t, renewal.Prepare(t.Context(), r.cfg))
+	w := renewal.New(r.cfg)
+	r.due()
+	require.NoError(t, os.Mkdir(retirePath(r), 0o700)) // the retire cannot be written
+	require.NoError(t, os.WriteFile(retirePath(r)+"/x", nil, 0o600))
+	require.Error(t, w.Renew(t.Context()))
+	leaf, _ := r.presented()
+	assert.Equal(t, r.first.SerialNumber, leaf.SerialNumber, "no renewal is presented without its retire kept")
+	require.NoError(t, os.RemoveAll(retirePath(r)))
+	require.NoError(t, w.Check(t.Context()))
+	leaf, _ = r.presented()
+	assert.True(t, leaf.NotAfter.After(r.first.NotAfter), "control: with the retire writable, the next check renews")
+}
+
+func TestAMemberStoresAReSigningOfTheHostAuthorityItHoldsInHostCAAlone(t *testing.T) {
+	r := newRig(t)
+	host := newAuthority(t, r.now)
+	r.signer.host = host
+	r.cfg.HostCA = filepath.Join(filepath.Dir(r.cfg.CA), "host-ca.crt")
+	require.NoError(t, os.WriteFile(r.cfg.HostCA, pemOf(host.certs[0]), 0o644))
+	require.NoError(t, renewal.Prepare(t.Context(), r.cfg))
+	resigned := host.resign(t, r.now.Add(time.Hour), r.now.Add(time.Hour).AddDate(10, 0, 0))
+
+	without := r.cfg
+	without.HostCA = ""
+	require.NoError(t, renewal.New(without).RefreshTrust(t.Context()))
+	assert.NoFileExists(t, r.cfg.Store, "control: without --host-ca the host authority is no authority the member holds")
+
+	require.NoError(t, renewal.New(r.cfg).RefreshTrust(t.Context()))
+	b, err := os.ReadFile(r.cfg.Store)
+	require.NoError(t, err)
+	assert.Equal(t, pemOf(resigned), b, "the host authority's re-signing, which the host client verifies hosts against")
 }
