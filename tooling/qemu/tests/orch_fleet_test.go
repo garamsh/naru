@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -313,16 +314,28 @@ func TestFleet_RestoresTheControlHostsFromTheSignersBundleAndOrchsSealedSnapshot
 
 	// Taken before the loss: the signer's bundle, and the sealed snapshot of orch.
 	bundle := filepath.Join(f.dir, "signer.bundle")
-	f.must(nrun("signer", "bundle", "--admin", f.root.file, "--passphrase-file", f.pass, "--config", f.c.API.Admin, "--out", bundle), "signer bundle")
+	f.must(nrun("signer", "bundle", "--admin", f.root.file, "--passphrase-file", f.pass, "--host-ca", f.c.Root.HostCA, "--endpoint", f.c.API.Addr, "--out", bundle), "signer bundle")
 	f.must(f.orch("orch", "backup"), "orch backup")
 	snap := f.snapshot(1) // GET /v1/snapshots/latest, root only, the sealed bytes
 
-	// Every control host loses its disk. The recovery key and its passphrase go to the first one as
-	// files owned by the signer, for its restore, which reads them on its host.
+	// Every control host loses its disk. The first one restores its signer at its start from its
+	// user-data (ADR 0127): the bundle, root's request signed offline for it and this host, and the
+	// recovery key and its passphrase as files owned by the signer, which reads them on its host.
+	authz := filepath.Join(f.dir, "restore.authorisation")
+	f.must(nrun("signer", "restore", "--admin", f.root.file, "--passphrase-file", f.pass, "--bundle", bundle,
+		"--host-id", "naru-"+f.node(1).Name, "--ttl", "1h", "--out", authz), "sign the restore")
+	sealed, err := os.ReadFile(bundle)
+	require.NoError(t, err)
+	request, err := os.ReadFile(authz)
+	require.NoError(t, err)
 	recKey, err := os.ReadFile(f.rec.key)
 	require.NoError(t, err)
 	pass, err := os.ReadFile(f.pass)
 	require.NoError(t, err)
+	require.NoError(t, seed.Set(userDataOf(f.node(1)), map[string]any{
+		"bundle": base64.StdEncoding.EncodeToString(sealed), "authorisation": string(request),
+		"recoveryKey": "/run/harness/recovery.key", "passphraseFile": "/run/harness/recovery.pass",
+	}, "spec", "signer", "restore"))
 	// The signer reads them as its own user, 6001.
 	signerOwner := map[string]any{"uid": 6001, "gid": 6001}
 	for _, i := range f.controls() {
@@ -334,15 +347,21 @@ func TestFleet_RestoresTheControlHostsFromTheSignersBundleAndOrchsSealedSnapshot
 			f.lose(i)
 		}
 	}
-	eventually(t, "the signer restores from the bundle with the recovery key", func() bool {
-		return nrun("signer", "restore", "--admin", f.root.file, "--passphrase-file", f.pass, "--bundle", bundle,
-			"--recovery-key", "/run/harness/recovery.key", "--recovery-passphrase-file", "/run/harness/recovery.pass", "--config", f.c.API.Admin).Err == nil
+	require.NoError(t, f.node(1).WaitFor(t.Context(), bootTimeout, "restored the authorities from a bundle"), "the first signer restores itself from its user-data")
+	// The restored signer issues its Node the certificate its Node API serves, under the host authority
+	// it had, so root reaches it as before.
+	eventually(t, "root reaches the restored signer through its Node's API", func() bool {
+		return nrun(append([]string{"signer", "ca"}, f.c.API.Admin.Args()...)...).Err == nil
 	})
 
 	// The first host's orch starts empty with spec.orch.restore, alone in its cluster, and takes the
 	// snapshot pushed by the operator, who decrypts it locally.
 	crt := f.issueOrch(1)
 	f.edit(1, func(file string) error {
+		// The signer is restored: the restore leaves the user-data, as the runbook's step 4 has it.
+		if err := seed.Delete(file, "spec", "signer", "restore"); err != nil {
+			return err
+		}
 		spec := f.orchSpec(1, []int{1}, "new", crt)
 		spec["restore"] = true
 		return seed.Set(file, spec, "spec", "orch")
