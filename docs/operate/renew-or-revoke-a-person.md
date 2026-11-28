@@ -34,7 +34,7 @@ It prints `naructl: renewed <person file> for <name> (<role>), serial <serial>, 
 ## 3. A renewal that failed
 
 - **409, not due.** The certificate is not in its last 90 days. Nothing changed.
-- **The answer was lost** (the command failed after sending). `<person file>` is unchanged and `<person file>.renewing` holds the key asked for. Run the same command again: it asks for the same key, and the signer answers it again. Through orch that works only until orch has the list that revokes the previous certificate; after that, orch refuses the file, so run it with `--socket` or `--config` on the signer, or have root issue a new certificate.
+- **The answer was lost** (the command failed after sending). `<person file>` is unchanged and `<person file>.renewing` holds the key asked for. Run the same command again within 24 hours: it asks for the same key, and the signer answers it again. After 24 hours the previous certificate's revocation refuses it, and root issues a new certificate. Through orch that works only until orch has the list that revokes the previous certificate; after that, orch refuses the file, so run it with `--socket` or `--config` on the signer, or have root issue a new certificate.
 - **403 for another key.** The certificate was already renewed for a key this device does not hold: someone else holds a copy of the file and renewed it. Revoke the person by name (step 4) and have root issue a new certificate.
 
 ## 4. Revoke a person by name
@@ -43,6 +43,10 @@ It prints `naructl: renewed <person file> for <name> (<role>), serial <serial>, 
 naructl operator revoke --admin <admin> --passphrase-file <passphrase file> --name <name>
 ```
 
-with `--socket`, or `--config` and `--endpoint`. It revokes every certificate of the name issued until then, by any signer, renewals included, and prints `naructl: revoked every certificate of <name> issued until <time>`. The entry reaches the other signers, orch and the hosts with the list. A certificate root issues the person afterwards is valid. Only root revokes root by name.
+with `--socket`, or `--config` and `--endpoint`. It prints `naructl: revoked every certificate of <name> issued until <time>`. It revokes every certificate of the name whose lineage began by then: the certificates root issued until then, and every renewal of them, by any signer and whenever it is issued, the renewals another signer issues before the list reaches it among them. The entry reaches the other signers, orch and the hosts with the list. A certificate root issues the person afterwards begins a lineage of its own and is valid. Only root revokes root by name.
 
-`--serial` in place of `--name` revokes one certificate, and leaves a renewal issued from it valid.
+Revoke a person by name, not by serial. `--serial` in place of `--name` revokes one certificate, and leaves a renewal issued from it valid. Within 24 hours of a renewal, `--serial` on the renewed certificate is undone by the next retry with the previous file, which the signer answers with another serial; it holds only once that window has passed.
+
+## 5. A certificate renewed twice
+
+orch's event log shows `person.renewed-twice` for a serial, with two key thumbprints, when two signers renewed one certificate for two keys: the person's file is in another hand. Revoke the person by name (step 4), and have root issue the person a new certificate. The signer that issued each renewal logged it with the person's name and the serial it renewed (`renewed a person's certificate`, `previous_serial`).
