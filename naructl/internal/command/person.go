@@ -22,7 +22,7 @@ import (
 )
 
 // personNotice is where a command that opens a person file warns that the file is due to renew:
-// the stderr Run was given.
+// the stderr Run was given. Run sets it, so the package's tests do not run in parallel.
 var personNotice io.Writer = io.Discard
 
 // pendingSuffix names the file beside a person file that holds the new key of a renewal not yet
@@ -34,7 +34,7 @@ const pendingSuffix = ".renewing"
 func warnRenewal(w io.Writer, path string, cert *x509.Certificate, now time.Time) {
 	switch {
 	case !now.Before(cert.NotAfter):
-		_, _ = fmt.Fprintf(w, "naructl: warning: the certificate of %s ended %s; root or an operator issues a new one with naructl operator add\n",
+		_, _ = fmt.Fprintf(w, "naructl: warning: the certificate of %s ended %s; root issues a new one (naructl operator add), and the recovery key reissues root's own (naructl signer reissue-root)\n",
 			path, cert.NotAfter.Format(time.RFC3339))
 	case !now.Before(cert.NotAfter.Add(-identity.PersonRenewWindow)):
 		_, _ = fmt.Fprintf(w, "naructl: warning: the certificate of %s ends %s; renew it with naructl operator renew --identity %s\n",

@@ -84,7 +84,9 @@ func TestOperatorRenew_AskedAgainAfterALostAnswerAsksForTheSameKey(t *testing.T)
 	still, err := os.ReadFile(file)
 	require.NoError(t, err)
 	assert.Equal(t, before, still, "the person file stays as it was")
-	assert.FileExists(t, file+".renewing")
+	info, err := os.Stat(file + ".renewing")
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "the kept key is the owner's alone")
 
 	f.status = http.StatusOK
 	text, err := run(t, args...)
@@ -108,20 +110,43 @@ func TestOperatorRenew_AKeptKeyOfAnotherCertificateIsNotAskedFor(t *testing.T) {
 	assert.False(t, openPersonFile(t, other, "pw").Key.Public().(*ecdsa.PublicKey).Equal(renewedKey(t, f)))
 }
 
-func TestOperatorRenew_RefusesAnAnswerForAnotherKeyAndKeepsTheFile(t *testing.T) {
+func TestOperatorRenew_RefusesAnAnswerForAnotherKeyOrNameAndKeepsTheFile(t *testing.T) {
+	pool := x509.NewCertPool()
+	pool.AddCert(caOf(t).cert)
+	for name, set := range map[string]func(*fakeSigner){
+		"another key":  func(f *fakeSigner) { f.otherKey = true },
+		"another name": func(f *fakeSigner) { f.otherName = true },
+	} {
+		f := startFakeSigner(t, pool)
+		set(f)
+		file, pass := adminFile(t, identity.RoleOperator, "pw")
+		before, err := os.ReadFile(file)
+		require.NoError(t, err)
+
+		_, err = run(t, "operator", "renew", "--identity", file, "--passphrase-file", pass, "--socket", f.socket)
+		assert.ErrorContains(t, err, "not for the new key", name)
+		after, err := os.ReadFile(file)
+		require.NoError(t, err)
+		assert.Equal(t, before, after, name)
+	}
+}
+
+func TestOperatorRenew_AKeptKeyItCannotOpenIsAnErrorAndStays(t *testing.T) {
 	pool := x509.NewCertPool()
 	pool.AddCert(caOf(t).cert)
 	f := startFakeSigner(t, pool)
-	f.otherKey = true
 	file, pass := adminFile(t, identity.RoleOperator, "pw")
-	before, err := os.ReadFile(file)
+	other, _ := adminFile(t, identity.RoleOperator, "another passphrase")
+	kept, err := os.ReadFile(other)
 	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(file+".renewing", kept, 0o600))
 
 	_, err = run(t, "operator", "renew", "--identity", file, "--passphrase-file", pass, "--socket", f.socket)
-	assert.ErrorContains(t, err, "not for the new key")
-	after, err := os.ReadFile(file)
+	assert.ErrorContains(t, err, ".renewing")
+	assert.Empty(t, f.got["/v1/person-renew"], "nothing was asked")
+	still, err := os.ReadFile(file + ".renewing")
 	require.NoError(t, err)
-	assert.Equal(t, before, after)
+	assert.Equal(t, kept, still, "and the kept key is not replaced")
 }
 
 func TestOperatorRenew_ThroughOrchPassesTheRequestTheFileSigned(t *testing.T) {

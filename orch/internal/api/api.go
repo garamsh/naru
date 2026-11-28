@@ -370,7 +370,7 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, identity.ErrHostNotDue):
 		status, msg = http.StatusConflict, identity.ErrHostNotDue.Error()
 	case errors.Is(err, identity.ErrPersonNotDue):
-		status, msg = http.StatusConflict, err.Error()
+		status, msg = http.StatusConflict, identity.ErrPersonNotDue.Error()
 	case errors.Is(err, signer.ErrUnknownHost):
 		status, msg = http.StatusConflict, signer.ErrUnknownHost.Error()
 	case errors.Is(err, ErrRestored):

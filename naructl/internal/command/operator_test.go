@@ -44,8 +44,9 @@ type fakeSigner struct {
 	orchSerials identity.OrchSerials
 	// refusal, when set, is the message of an answer that is not 200.
 	refusal string
-	// otherKey makes a person's renewal answer a certificate for another key than the one asked for.
-	otherKey bool
+	// otherKey makes a person's renewal answer a certificate for another key than the one asked for,
+	// and otherName one under another name.
+	otherKey, otherName bool
 }
 
 func startFakeSigner(t *testing.T, roots *x509.CertPool) *fakeSigner {
@@ -93,7 +94,11 @@ func startFakeSigner(t *testing.T, roots *x509.CertPool) *fakeSigner {
 				other, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 				pub = &other.PublicKey
 			}
-			cert := issueFrom(t, caOf(t), who.Subject, who.Role, pub)
+			name := who.Subject
+			if f.otherName {
+				name = "mallory"
+			}
+			cert := issueFrom(t, caOf(t), name, who.Role, pub)
 			_ = json.NewEncoder(w).Encode(identity.Issued{Certificate: cert.Raw, Serial: cert.SerialNumber.Text(16), NotAfter: cert.NotAfter})
 			return
 		}
