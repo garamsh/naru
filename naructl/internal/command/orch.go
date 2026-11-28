@@ -86,7 +86,12 @@ func (o orchFlags) person() (identity.Person, error) {
 	if err != nil {
 		return identity.Person{}, fmt.Errorf("read the person file: %w", err)
 	}
-	return identity.DecryptPerson(pass, data)
+	p, err := identity.DecryptPerson(pass, data)
+	if err != nil {
+		return identity.Person{}, err
+	}
+	warnRenewal(personNotice, *o.id, p.Cert, time.Now())
+	return p, nil
 }
 
 func (o orchFlags) dial(p identity.Person) (*orchapi.Client, error) {
