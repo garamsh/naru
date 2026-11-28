@@ -79,6 +79,18 @@ func (a *authority) resign(t *testing.T, notBefore, notAfter time.Time) *x509.Ce
 	return c
 }
 
+// issueCA is a self-signed authority certificate named cn for a's key.
+func (a *authority) issueCA(t *testing.T, cn string) *x509.Certificate {
+	t.Helper()
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: cn}, NotBefore: a.certs[0].NotBefore, NotAfter: a.certs[0].NotAfter,
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &a.key.PublicKey, a.key)
+	require.NoError(t, err)
+	return parse(t, der)
+}
+
 var serial int64 = 100
 
 // issue is a member certificate for pub, as the signer issues orch-1's.
@@ -257,12 +269,26 @@ func TestPrepareWritesTheFirstPairWhereNoRenewedOneIsAndEtcdsAuthoritiesAsTheySt
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
 
+	// --ca also holds the host authority, and the store a certificate under the orch authority's
+	// name for another key: etcd trusts neither.
+	host := newAuthority(t, r.now)
+	host.certs[0] = host.issueCA(t, "naru-host-ca")
+	forged := newAuthority(t, r.now).certs[0]
+	require.NoError(t, os.WriteFile(r.cfg.CA, pemOf(r.auth.certs[0], host.certs[0]), 0o644))
 	resigned := r.auth.resign(t, r.now, r.now.AddDate(10, 0, 0))
-	require.NoError(t, os.WriteFile(r.cfg.Store, pemOf(resigned), 0o644))
+	require.NoError(t, os.WriteFile(r.cfg.Store, pemOf(forged, resigned), 0o644))
 	require.NoError(t, renewal.Prepare(t.Context(), r.cfg))
 	b, err := os.ReadFile(r.cfg.EtcdCA)
 	require.NoError(t, err)
-	assert.Equal(t, append(append(pemOf(r.auth.certs[0]), '\n'), pemOf(resigned)...), b, "--ca and the store")
+	assert.Equal(t, pemOf(r.auth.certs[0], resigned), b, "the orch authority's certificates of --ca and the store, and no other")
+	fi, err = os.Stat(r.cfg.EtcdCA)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o644), fi.Mode().Perm())
+
+	require.NoError(t, os.WriteFile(r.cfg.CA, pemOf(host.certs[0]), 0o644))
+	require.NoError(t, os.WriteFile(r.cfg.Store, pemOf(forged), 0o644))
+	require.Error(t, renewal.Prepare(t.Context(), r.cfg), "a --ca and a store without the member's authority")
+	require.NoError(t, os.WriteFile(r.cfg.CA, pemOf(r.auth.certs[0]), 0o644))
 
 	same := r.cfg
 	same.CertFile = same.FirstCert

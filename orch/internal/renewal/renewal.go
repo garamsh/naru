@@ -61,7 +61,8 @@ type Config struct {
 	// CA is --ca, HostCA --host-ca (empty when it is CA), and Store --ca-store, the re-signings of
 	// their authorities the member has taken since.
 	CA, HostCA, Store string
-	// EtcdCA is the file etcd trusts: CA and Store as they stood at start, since etcd reads it once.
+	// EtcdCA is the file etcd trusts: the orch authority's certificates of CA and Store as they
+	// stood at start, since etcd reads it once.
 	EtcdCA      string
 	Signer      Signer
 	Revocations Revocations
@@ -84,7 +85,8 @@ func (c Config) log() *slog.Logger {
 	return c.Log
 }
 
-// Prepare writes CertFile and EtcdCA before anything reads them. CertFile keeps the certificate it
+// Prepare writes CertFile and EtcdCA before anything reads them. EtcdCA holds only the orch
+// authority's certificates (orchAuthority). CertFile keeps the certificate it
 // holds when that is a pair with Key, chains to an authority of CA and Store, has not ended, is not
 // revoked and ends after FirstCert's; otherwise, as at the first start, after a reset of the data
 // disk or once an operator issued the member a new pair, it is written from FirstCert. A list that
@@ -116,11 +118,40 @@ func Prepare(ctx context.Context, c Config) error {
 			return err
 		}
 	}
-	etcdCA, err := identity.FilesPEM(c.CA, c.Store)
+	etcdCA, err := c.orchAuthority(firstPair.Leaf)
 	if err != nil {
 		return err
 	}
 	return atomicfile.Write(c.EtcdCA, etcdCA, 0o644)
+}
+
+// orchAuthority is the PEM of every certificate of CA and Store with the subject and key of the
+// authority that signed leaf, the member's: the orch authority and its re-signings. etcd trusts
+// these alone, so a host's or an operator's certificate, whose authorities --ca also holds for the
+// API, completes no handshake on etcd's ports, which carry no authorisation of their own.
+func (c Config) orchAuthority(leaf *x509.Certificate) ([]byte, error) {
+	b, err := identity.FilesPEM(c.CA, c.Store)
+	if err != nil {
+		return nil, err
+	}
+	certs := identity.Certificates(b)
+	type authority struct{ subject, key string }
+	orch := map[authority]bool{}
+	for _, a := range certs {
+		if a.IsCA && bytes.Equal(a.RawSubject, leaf.RawIssuer) && leaf.CheckSignatureFrom(a) == nil {
+			orch[authority{string(a.RawSubject), string(a.RawSubjectPublicKeyInfo)}] = true
+		}
+	}
+	var out []byte
+	for _, a := range certs {
+		if orch[authority{string(a.RawSubject), string(a.RawSubjectPublicKeyInfo)}] {
+			out = append(out, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: a.Raw})...)
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%s holds no authority of the member's certificate", c.CA)
+	}
+	return out, nil
 }
 
 // keep is why CertFile is not kept over first, or "" when it is. key is the PEM of Key.
