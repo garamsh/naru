@@ -159,7 +159,7 @@ func TestFleet_OrchLeaderLossElectsAnotherAndEnrollmentKeepsTheRegionLabelsAndTh
 	require.NotEmpty(t, id)
 	assert.Contains(t, f.must(f.orch("host", "pending"), "host pending"), code, "orch lists the code the console shows")
 	f.admit(code, "eu-1", "disk=ssd", "rack=r7")
-	require.NoError(t, f.node(h).WaitFor(t.Context(), bootTimeout, "admitted"), "the host says it was admitted")
+	require.True(t, f.saysAdmitted(h), "the host says it was admitted")
 	eventually(t, "orch lists the host with its region and labels", func() bool {
 		for _, hs := range f.hostList(1) {
 			if hs.ID == id {
@@ -206,7 +206,7 @@ func TestFleet_RolesAndOneRevocationListAcrossTheReplicas(t *testing.T) {
 
 	// Root revokes both at the first signer; the list reaches the other signers through orch's sync.
 	for _, p := range []person{op, rd} {
-		f.must(nrun("operator", "revoke", "--admin", f.root.file, "--passphrase-file", f.pass, "--serial", p.serial, "--config", f.c.API.Admin), "revoke "+p.serial)
+		f.must(nrun("operator", "revoke", "--admin", f.root.file, "--passphrase-file", f.pass, "--serial", p.serial, "--host-ca", f.c.Root.HostCA, "--endpoint", f.c.API.Addr), "revoke "+p.serial)
 	}
 	for _, i := range f.controls() {
 		eventually(t, fmt.Sprintf("member %d refuses the revoked operator", i), func() bool { return f.orchAs(op, i, "enroll-key", "create").Err != nil })

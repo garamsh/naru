@@ -103,7 +103,7 @@ func withLANInterface(_ node.Config, file string) error {
 
 func TestFleet_AClientOnTheLANReachesAMicroVMThroughALeasedAddressAndNotOnceTheLeaseEnds(t *testing.T) {
 	targets := []string{forwardAddr + ":80", proxyAddr + ":443", forwardAddr + ":81"}
-	f := newFleet(t, fleetOpts{controls: 1, hosts: 2, vmMiB: 1024, capture: true, userData: withLANInterface,
+	f := newFleet(t, fleetOpts{harnessHosts: true, controls: 1, hosts: 2, vmMiB: 1024, capture: true, userData: withLANInterface,
 		services: []node.ExtraService{
 			{Name: "naru94-nftprobe", Binary: nftProbe, Env: map[string]string{"PATH": "/bin"}},
 			{Name: "naru94-lanclient", Binary: lanClientBinary, Args: targets, Env: map[string]string{"PATH": "/bin"}},
@@ -236,7 +236,7 @@ func (f *fleet) exposureOf(network, id string) (e orchapi.Exposure, ok bool) {
 
 func TestFleet_TheOperatorsExposureGetsALANAddressThatMovesWithItsHostAndIsFreedOnDelete(t *testing.T) {
 	target := lbAddress + ":80"
-	f := newFleet(t, fleetOpts{controls: 1, hosts: 2, vmMiB: 1024, capture: true, userData: withLANInterface,
+	f := newFleet(t, fleetOpts{harnessHosts: true, controls: 1, hosts: 2, vmMiB: 1024, capture: true, userData: withLANInterface,
 		services: []node.ExtraService{
 			{Name: "naru94-nftprobe", Binary: nftProbe, Env: map[string]string{"PATH": "/bin"}},
 			{Name: "naru94-lanclient", Binary: lanClientBinary, Args: []string{target}, Env: map[string]string{"PATH": "/bin"}},
@@ -307,7 +307,7 @@ func TestFleet_TheOperatorsExposureGetsALANAddressThatMovesWithItsHostAndIsFreed
 // the backend moved to when the operator names it.
 func TestFleet_AnExposureIsLeasedOnlyToTheHostOfItsBackendAndMovesWithIt(t *testing.T) {
 	target := lbAddress + ":80"
-	f := newFleet(t, fleetOpts{controls: 1, hosts: 2, vmMiB: 1024, capture: true, userData: withLANInterface,
+	f := newFleet(t, fleetOpts{harnessHosts: true, controls: 1, hosts: 2, vmMiB: 1024, capture: true, userData: withLANInterface,
 		services: []node.ExtraService{
 			{Name: "naru94-nftprobe", Binary: nftProbe, Env: map[string]string{"PATH": "/bin"}},
 			{Name: "naru94-lanclient", Binary: lanClientBinary, Args: []string{target}, Env: map[string]string{"PATH": "/bin"}},
@@ -352,7 +352,7 @@ func TestFleet_AnExposureIsLeasedOnlyToTheHostOfItsBackendAndMovesWithIt(t *test
 // API server on 6443, at the address the operator declared.
 func TestFleet_TheOperatorDeclaresALANAddressForAMembersPortAndReleasesIt(t *testing.T) {
 	target := lbAddress + ":6443"
-	f := newFleet(t, fleetOpts{controls: 1, hosts: 2, vmMiB: 1024, capture: true, userData: withLANInterface,
+	f := newFleet(t, fleetOpts{harnessHosts: true, controls: 1, hosts: 2, vmMiB: 1024, capture: true, userData: withLANInterface,
 		services: []node.ExtraService{
 			{Name: "naru94-nftprobe", Binary: nftProbe, Env: map[string]string{"PATH": "/bin"}},
 			{Name: "naru94-lanclient", Binary: lanClientBinary, Args: []string{target}, Env: map[string]string{"PATH": "/bin"}},
