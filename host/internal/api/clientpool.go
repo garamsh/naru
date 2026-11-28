@@ -35,7 +35,7 @@ func TLSConfig(serving *Serving, pool *ClientPool, revocations *identity.Revocat
 		if err != nil {
 			return nil, err
 		}
-		return withIssuer(pair, pool.Certificates()), nil
+		return WithIssuer(pair, pool.Certificates()), nil
 	}
 	base := ServerTLS(get, pool.Current(), revocations)
 	conf := base.Clone()
@@ -47,9 +47,9 @@ func TLSConfig(serving *Serving, pool *ClientPool, revocations *identity.Revocat
 	return conf
 }
 
-// withIssuer is pair with its leaf followed by the certificate of authorities that signed it and
+// WithIssuer is pair with its leaf followed by the certificate of authorities that signed it and
 // ends last, or pair as it is when none did.
-func withIssuer(pair *tls.Certificate, authorities []*x509.Certificate) *tls.Certificate {
+func WithIssuer(pair *tls.Certificate, authorities []*x509.Certificate) *tls.Certificate {
 	leaf := pair.Leaf
 	if leaf == nil {
 		var err error
