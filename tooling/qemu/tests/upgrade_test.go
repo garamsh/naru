@@ -40,7 +40,7 @@ const storeFile = wire.DataMount + "/config/store.yaml"
 // startUpgradeNode boots one Node with the Node API, on a copy of the boot
 // disk of the build with its ESP writable, with the user-data of the naructl of the checkout. It
 // returns the Node and the admin's client file once the Node answers.
-func startUpgradeNode(t *testing.T) (*node.Node, string) {
+func startUpgradeNode(t *testing.T) (*node.Node, reach) {
 	t.Helper()
 	return startUpgradeNodeOn(t, tool, inputs, copyBootDisk(t), addNothing)
 }
@@ -50,14 +50,14 @@ func startUpgradeNode(t *testing.T) (*node.Node, string) {
 // which the Node writes to. configure sets what the case adds to the Node's configuration and to
 // the host `gen node` writes the user-data of, as node.ClusterSpec.Configure does for a cluster;
 // the plain case passes addNothing.
-func startUpgradeNodeOn(t *testing.T, bin naructl.Tool, inputs fixture.Inputs, disk string, configure func(*node.Config, *naructl.Node)) (*node.Node, string) {
+func startUpgradeNodeOn(t *testing.T, bin naructl.Tool, inputs fixture.Inputs, disk string, configure func(*node.Config, *naructl.Node)) (*node.Node, reach) {
 	t.Helper()
 	dir := t.TempDir()
 	caDir := filepath.Join(dir, "ca")
 	apiPort := freeLoopbackPort(t)
-	admin := filepath.Join(dir, "admin.yaml")
+	admin := clientFile(filepath.Join(dir, "admin.yaml"))
 	require.NoError(t, bin.GenAPICA(caDir))
-	require.NoError(t, bin.GenAPIClient(caDir, "admin", "127.0.0.1:"+strconv.Itoa(apiPort), admin))
+	require.NoError(t, bin.GenAPIClient(caDir, "admin", "127.0.0.1:"+strconv.Itoa(apiPort), string(admin)))
 
 	cfg := node.Config{Name: "node-1", Index: 1, Total: 1, Inputs: inputs, HostNIC: true, APIHostPort: apiPort}
 	n := node.QEMUNetwork(1, 1)
@@ -126,7 +126,7 @@ func bundleWithExtensionFor(t *testing.T, kind, version string) (bundle, sums, e
 // upgradeState is what `naructl upgrade --status` prints.
 type upgradeState struct{ Version, BootID, Slot, Outcome, Reason string }
 
-func statusOf(bin naructl.Tool, admin string) (upgradeState, error) {
+func statusOf(bin naructl.Tool, admin reach) (upgradeState, error) {
 	r := ctlWith(bin, admin, "upgrade", "--status")
 	if r.Err != nil {
 		return upgradeState{}, r.Err
@@ -265,14 +265,14 @@ func TestNode_UpgradeToAKernelThatRefusesIsRolledBackByTheNodeToTheVersionBefore
 // startUpgradeNodeMounting is startUpgradeNode for a Node whose spec.extensions names the
 // extension the data disk stores, which is built for the version the Node runs: the entry of a
 // control host before its upgrade (ADR 0055).
-func startUpgradeNodeMounting(t *testing.T) (*node.Node, string) {
+func startUpgradeNodeMounting(t *testing.T) (*node.Node, reach) {
 	t.Helper()
 	return startUpgradeNodeNaming(t, "{name: naru-orch, sha256: "+inputs.Extension.SHA256+"}")
 }
 
 // startUpgradeNodeNaming is startUpgradeNodeMounting for the entry of spec.extensions given as YAML.
 // An entry with no sha256 is resolved by init to the image built for its version (ADR 0084).
-func startUpgradeNodeNaming(t *testing.T, entry string) (*node.Node, string) {
+func startUpgradeNodeNaming(t *testing.T, entry string) (*node.Node, reach) {
 	t.Helper()
 	nd, admin := startUpgradeNode(t)
 	ext := inputs.Extension
@@ -312,7 +312,7 @@ func TestNode_UpgradeIsRefusedByTheNodeWith422WhenAnExtensionEntryHasNoImageForT
 // upgradableOrch boots a control Node that runs the signer and orch from the naru-orch extension its
 // spec.extensions names without a digest, on a boot disk it may write, and has orch answer root. It
 // returns the fleet and the Node API's admin file.
-func upgradableOrch(t *testing.T) (*fleet, string) {
+func upgradableOrch(t *testing.T) (*fleet, reach) {
 	t.Helper()
 	f := newFleet(t, fleetOpts{controls: 1, upgradable: true})
 	f.startOrch()

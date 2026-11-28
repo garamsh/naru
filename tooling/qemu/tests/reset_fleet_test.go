@@ -34,7 +34,7 @@ const hostRoutePort = "7481"
 var hostIDLine = regexp.MustCompile(`"hostId": "([^"]+)"`)
 
 // hostIDOf is the ID the host API at file reports, which a reset confirms.
-func hostIDOf(t *testing.T, file string) string {
+func hostIDOf(t *testing.T, file reach) string {
 	t.Helper()
 	r := hctl(file, []string{"host"})
 	require.NoError(t, r.Err, r.refusal())
@@ -52,7 +52,7 @@ func TestNode_AResetOfTheStoreReturnsTheNodeToRevisionZeroAndAResetOfTheDataKeep
 	stored := storeOf(t, nd)
 
 	// The control: a reset that names another host's ID is refused and the Node does not reboot.
-	wrong := tool.Run("reset", "--config", host, "--scope", "store", "--confirm", id+"-other")
+	wrong := tool.Run(append(append([]string{"reset"}, host.Args()...), "--scope", "store", "--confirm", id+"-other")...)
 	require.Error(t, wrong.Err, "a reset aimed at another host is refused")
 	select {
 	case <-nd.Done():
@@ -61,14 +61,14 @@ func TestNode_AResetOfTheStoreReturnsTheNodeToRevisionZeroAndAResetOfTheDataKeep
 	}
 
 	// Scope data removes everything on the data disk but the stored configuration.
-	r := tool.Run("reset", "--config", host, "--scope", "data", "--confirm", id)
+	r := tool.Run(append(append([]string{"reset"}, host.Args()...), "--scope", "data", "--confirm", id)...)
 	require.NoError(t, r.Err, r.Stderr)
 	awaitRebootAndRestart(t, nd, admin)
 	assert.Equal(t, 1, revisionOf(t, admin), "a reset of the data leaves the stored configuration")
 	assert.Equal(t, stored, storeOf(t, nd))
 
 	// Scope store removes the stored configuration: the base runs again, as revision 0.
-	r = tool.Run("reset", "--config", host, "--scope", "store", "--confirm", id)
+	r = tool.Run(append(append([]string{"reset"}, host.Args()...), "--scope", "store", "--confirm", id)...)
 	require.NoError(t, r.Err, r.Stderr)
 	awaitRebootAndRestart(t, nd, admin)
 	assert.Equal(t, 0, revisionOf(t, admin), "the host is back at revision 0")
@@ -206,7 +206,7 @@ func TestFleet_ARefusedHostIsReachableInMaintenanceByACertificateUnderOrchsAutho
 
 	// Root revokes the certificate: maintenance refuses it once its list reaches the host.
 	serial := hostCertSerial(t, f.forward(1, orchPort))
-	f.must(nrun("operator", "revoke", "--admin", f.root.file, "--passphrase-file", f.pass, "--serial", serial, "--config", f.c.API.Admin), "revoke orch's certificate")
+	f.must(nrun("operator", "revoke", "--admin", f.root.file, "--passphrase-file", f.pass, "--serial", serial, "--host-ca", f.c.Root.HostCA, "--endpoint", f.c.API.Addr), "revoke orch's certificate")
 	eventually(t, "maintenance refuses the revoked certificate", func() bool {
 		_, err := f.orchHostClient(t, api).Maintenance(t.Context())
 		return err != nil
