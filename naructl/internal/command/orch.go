@@ -6,11 +6,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -99,12 +99,22 @@ func (o orchFlags) dial(p identity.Person) (*orchapi.Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read the authority: %w", err)
 	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(pemBytes) {
+	anchors := identity.Certificates(pemBytes)
+	if len(anchors) == 0 {
 		return nil, errors.New("the authority file holds no certificate")
 	}
+	u, err := url.Parse(*o.url)
+	if err != nil {
+		return nil, fmt.Errorf("--orch-url: %w", err)
+	}
+	// The authority is trusted by its subject and key, so orch's re-signing of it is a root once the
+	// file's certificate has ended (ADR 0124).
 	cert := tls.Certificate{Certificate: [][]byte{p.Cert.Raw}, PrivateKey: p.Key, Leaf: p.Cert}
-	return orchapi.New(*o.url, orchapi.HTTPClient(orchapi.TrustCA(pool, &cert), cmp.Or(o.timeout, callTimeout)))
+	conf, err := identity.KeyPinnedTLS(anchors, u.Hostname(), &cert)
+	if err != nil {
+		return nil, err
+	}
+	return orchapi.New(*o.url, orchapi.HTTPClient(conf, cmp.Or(o.timeout, callTimeout)))
 }
 
 // connect opens the person file and dials orch with it.

@@ -4,11 +4,15 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"math/big"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -194,4 +198,51 @@ func TestOperatorRevoke_ByNameSendsTheNameSignedByTheAdmin(t *testing.T) {
 
 	_, err = run(t, "operator", "revoke", "--admin", admin, "--passphrase-file", pass, "--name", "bob", "--serial", "ab", "--socket", f.socket)
 	assert.ErrorContains(t, err, "alternatives")
+}
+
+// resignedServer serves mux over TLS for 127.0.0.1 under an authority whose re-signing, under the
+// same key, it presents beside its leaf, and returns its address and a PEM file of the authority's
+// first certificate, which has ended.
+func resignedServer(t *testing.T, mux http.Handler) (addr, endedCA string) {
+	t.Helper()
+	now := time.Now()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	authority := func(serial int64, from, until time.Time) *x509.Certificate {
+		tmpl := &x509.Certificate{SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: "naru-orch-ca"}, NotBefore: from, NotAfter: until,
+			IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+		require.NoError(t, err)
+		c, err := x509.ParseCertificate(der)
+		require.NoError(t, err)
+		return c
+	}
+	ended := authority(1, now.AddDate(-10, 0, 0), now.Add(-time.Hour))
+	resigned := authority(2, now.Add(-2*time.Hour), now.AddDate(8, 0, 0))
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(3), Subject: pkix.Name{CommonName: "server"}, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
+		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, resigned, &leafKey.PublicKey, key)
+	require.NoError(t, err)
+	srv := httptest.NewUnstartedServer(mux)
+	srv.TLS = &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{{Certificate: [][]byte{der, resigned.Raw}, PrivateKey: leafKey}}}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	endedCA = filepath.Join(t.TempDir(), "ca.pem")
+	require.NoError(t, os.WriteFile(endedCA, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ended.Raw}), 0o644))
+	return srv.Listener.Addr().String(), endedCA
+}
+
+func TestAPersonsAuthorityFileOutlivesTheAuthoritysReSigningUnderItsKey(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/hosts", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("[]")) })
+	mux.HandleFunc("GET /v1/host", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"region":"eu-1"}`)) })
+	addr, ca := resignedServer(t, mux)
+	file, pass := personAt(t, time.Now().AddDate(1, 0, 0))
+
+	text, err := run(t, "host", "list", "--orch-url", "https://"+addr, "--orch-ca", ca, "--identity", file, "--passphrase-file", pass)
+	assert.NoError(t, err, "orch, through --orch-ca: %s", text)
+	text, err = run(t, "host", "--identity", file, "--passphrase-file", pass, "--host-ca", ca, "--endpoint", addr)
+	assert.NoError(t, err, "a host, through --host-ca: %s", text)
 }
