@@ -63,7 +63,12 @@ func loadHost(caDir, region string, labels list) (*layout.Host, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the host authority (run gen host-ca first): %w", err)
 	}
-	h := &layout.Host{CA: ca, Region: region, Labels: map[string]string{}}
+	return hostOf(&layout.Host{CA: ca}, region, labels)
+}
+
+// hostOf is h with the region and the labels as key=value pairs.
+func hostOf(h *layout.Host, region string, labels list) (*layout.Host, error) {
+	h.Region, h.Labels = region, map[string]string{}
 	for _, l := range labels {
 		k, v, ok := strings.Cut(l, "=")
 		if !ok || k == "" {
