@@ -298,7 +298,11 @@ func TestFleet_TheOperatorsExposureGetsALANAddressThatMovesWithItsHostAndIsFreed
 		list := f.orch("exposure", "list")
 		return list.Err == nil && !strings.Contains(list.Stdout, lbService)
 	})
-	again := f.must(f.applyExposure("again", spec), "exposure apply again")
+	// The new exposure names only the microVM that still runs: the other's host was stopped above, and
+	// orch refuses a backend that is no live member of the network.
+	live := spec
+	live.Backends = []string{[]string{vm1.ip, vm2.ip}[otherNode-h1]}
+	again := f.must(f.applyExposure("again", live), "exposure apply again")
 	assert.Contains(t, again, "address "+lbAddress, "the control: the freed address is the lowest free one again")
 }
 
