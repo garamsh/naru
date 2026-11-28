@@ -41,7 +41,7 @@ func TestResignsTakesOnlyALaterReSigningAnAuthoritysOwnKeySignedWithinTenYears(t
 		"issued under another name":              resign("naru-host-ca", &key.PublicKey, "naru-operator-ca", key, tenYears),
 		"another key under the authority's name": resign("naru-host-ca", &other.PublicKey, "naru-host-ca", other, tenYears),
 		"the key under another name":             resign("naru-operator-ca", &key.PublicKey, "naru-operator-ca", key, tenYears),
-		"a century":                              resign("naru-host-ca", &key.PublicKey, "naru-host-ca", key, 100*tenYears/10),
+		"a century":                              resign("naru-host-ca", &key.PublicKey, "naru-host-ca", key, 10*tenYears),
 		"ending no later":                        resign("naru-host-ca", &key.PublicKey, "naru-host-ca", key, 29*24*time.Hour),
 		"the certificate held":                   block.Bytes,
 		"not a certificate":                      []byte("junk"),
