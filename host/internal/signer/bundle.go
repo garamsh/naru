@@ -56,10 +56,10 @@ type RestoreOptions struct {
 
 // Restore fills a blank directory from a sealed bundle. The recovery key opens the bundle, and
 // root, whose certificate the bundle's own authorities must vouch for, authorises it for this
-// bundle and this host, for at most identity.MaxRestoreTTL more, once: the restored revocation list
-// spends the request's nonce until it expires, and orch's sync carries the list to every other
-// signer. The restored authorities are the ones the host certificates already issued chain to. A
-// request that fails a check restores nothing.
+// bundle and this host, for at most identity.MaxRestoreTTL from the request's NotBefore, once: the
+// restored revocation list spends the request's nonce until it expires, and orch's sync carries the
+// list to every other signer. The restored authorities are the ones the host certificates already
+// issued chain to. A request that fails a check restores nothing.
 func (s *Signer) Restore(opts RestoreOptions) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -86,7 +86,8 @@ func (s *Signer) Restore(opts RestoreOptions) error {
 
 // openBundleFor opens the bundle with the recovery key opts names, and checks that the
 // authorisation is root's under the bundle's own authorities, names this bundle and this host,
-// expires within identity.MaxRestoreTTL of now, and carries a nonce the bundle's list has not
+// was signed no more than identity.MaxRestoreSkew ahead of now, lives at most
+// identity.MaxRestoreTTL from its NotBefore, and carries a nonce the bundle's list has not
 // spent. It returns the request and its expiry.
 func (s *Signer) openBundleFor(opts RestoreOptions, now time.Time) (*authorities, identity.RestoreRequest, time.Time, error) {
 	var req identity.RestoreRequest
@@ -133,8 +134,11 @@ func (s *Signer) openBundleFor(opts RestoreOptions, now time.Time) (*authorities
 	if err != nil {
 		return fail(err)
 	}
-	if expiresAt.Sub(now) > identity.MaxRestoreTTL {
-		return fail(fmt.Errorf("%w: the request expires at %s, more than %s from now", ErrBadRequest, expiresAt.UTC().Format(time.RFC3339), identity.MaxRestoreTTL))
+	if req.NotBefore.Sub(now) > identity.MaxRestoreSkew {
+		return fail(fmt.Errorf("%w: the request's notBefore %s is more than %s ahead of this signer's clock", ErrBadRequest, req.NotBefore.UTC().Format(time.RFC3339), identity.MaxRestoreSkew))
+	}
+	if expiresAt.Sub(req.NotBefore) > identity.MaxRestoreTTL {
+		return fail(fmt.Errorf("%w: the request lives from %s to %s, more than %s", ErrBadRequest, req.NotBefore.UTC().Format(time.RFC3339), expiresAt.UTC().Format(time.RFC3339), identity.MaxRestoreTTL))
 	}
 	if len(req.Nonce) < minNonceLen || len(req.Nonce) > maxNonceLen {
 		return fail(fmt.Errorf("%w: the nonce is not %d to %d characters", ErrBadRequest, minNonceLen, maxNonceLen))

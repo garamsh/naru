@@ -146,8 +146,16 @@ func (e *env) restoreOptions(bundle []byte, hostID string) signer.RestoreOptions
 // restoreRequest is root's request that the signer of hostID restore bundle, spending nonce, valid for ttl.
 func (e *env) restoreRequest(bundle []byte, hostID, nonce string, ttl time.Duration) []byte {
 	e.t.Helper()
+	now := time.Now()
+	return e.restoreRequestAt(bundle, hostID, nonce, now, now.Add(ttl))
+}
+
+// restoreRequestAt is root's restore request signed with notBefore and expiring at expiresAt.
+func (e *env) restoreRequestAt(bundle []byte, hostID, nonce string, notBefore, expiresAt time.Time) []byte {
+	e.t.Helper()
 	sum := sha256.Sum256(bundle)
-	b, err := identity.SignRequest(identity.ActionRestore, identity.RestoreRequest{BundleSHA256: hex.EncodeToString(sum[:]), HostID: hostID, Nonce: nonce}, time.Now().Add(ttl), e.rootID.key, e.rootID.cert)
+	req := identity.RestoreRequest{BundleSHA256: hex.EncodeToString(sum[:]), HostID: hostID, Nonce: nonce, NotBefore: notBefore}
+	b, err := identity.SignRequest(identity.ActionRestore, req, expiresAt, e.rootID.key, e.rootID.cert)
 	require.NoError(e.t, err)
 	return b
 }
@@ -520,7 +528,10 @@ func TestRestore_ABundleAndTheRecoveryKeyBringBackTheAuthoritiesTheOldCertificat
 		base64.StdEncoding.EncodeToString(e.signed(e.rootID, identity.ActionBundle, struct{}{})))
 	require.Equal(t, http.StatusOK, status, string(bundle))
 	nonce := freshNonce(t)
-	authz := e.restoreRequest(bundle, "control-1", nonce, time.Hour)
+	// Signed four minutes ahead of the signer's clock, within identity.MaxRestoreSkew: the control of
+	// the skew refusal below.
+	now := time.Now()
+	authz := e.restoreRequestAt(bundle, "control-1", nonce, now.Add(4*time.Minute), now.Add(time.Hour))
 
 	e.srv.Close()
 	require.NoError(t, os.RemoveAll(e.dir))
@@ -545,13 +556,22 @@ func TestRestore_ABundleAndTheRecoveryKeyBringBackTheAuthoritiesTheOldCertificat
 	refused("a request that lives longer than a day is refused", func(b *signer.RestoreOptions) {
 		b.Authorisation = e.restoreRequest(bundle, "control-1", freshNonce(t), identity.MaxRestoreTTL+time.Minute)
 	})
+	refused("a day is counted from notBefore, not from the signer's clock", func(b *signer.RestoreOptions) {
+		b.Authorisation = e.restoreRequestAt(bundle, "control-1", freshNonce(t), now.Add(-2*time.Hour), now.Add(identity.MaxRestoreTTL-time.Hour))
+	})
+	refused("a request signed more than five minutes ahead of the signer's clock is refused", func(b *signer.RestoreOptions) {
+		b.Authorisation = e.restoreRequestAt(bundle, "control-1", freshNonce(t), now.Add(identity.MaxRestoreSkew+time.Minute), now.Add(time.Hour))
+	})
+	refused("a request with no notBefore is refused", func(b *signer.RestoreOptions) {
+		b.Authorisation = e.restoreRequestAt(bundle, "control-1", freshNonce(t), time.Time{}, now.Add(time.Hour))
+	})
 	refused("a request with no nonce is refused", func(b *signer.RestoreOptions) { b.Authorisation = e.restoreRequest(bundle, "control-1", "", time.Hour) })
 	refused("an expired request is refused", func(b *signer.RestoreOptions) {
 		b.Authorisation = e.restoreRequest(bundle, "control-1", freshNonce(t), -time.Minute)
 	})
 	refused("an operator may not restore", func(b *signer.RestoreOptions) {
 		sum := sha256.Sum256(bundle)
-		b.Authorisation = e.signed(ops, identity.ActionRestore, identity.RestoreRequest{BundleSHA256: hex.EncodeToString(sum[:]), HostID: "control-1", Nonce: freshNonce(t)})
+		b.Authorisation = e.signed(ops, identity.ActionRestore, identity.RestoreRequest{BundleSHA256: hex.EncodeToString(sum[:]), HostID: "control-1", Nonce: freshNonce(t), NotBefore: now})
 	})
 	assert.False(t, s.Initialised(), "refusals leave the directory blank")
 	assert.NoFileExists(t, filepath.Join(fresh, "recovery-public.json"), "and write nothing to it")

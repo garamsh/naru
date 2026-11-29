@@ -178,8 +178,9 @@ func signerRestore(fs *pflag.FlagSet) runner {
 			return err
 		}
 		sum := sha256.Sum256(bundle)
-		req := identity.RestoreRequest{BundleSHA256: hex.EncodeToString(sum[:]), HostID: *hostID, Nonce: nonce}
-		signed, err := signUntil(*admin, *pass, identity.ActionRestore, req, time.Now().Add(*ttl))
+		now := time.Now()
+		req := identity.RestoreRequest{BundleSHA256: hex.EncodeToString(sum[:]), HostID: *hostID, Nonce: nonce, NotBefore: now}
+		signed, err := signUntil(*admin, *pass, identity.ActionRestore, req, now.Add(*ttl))
 		if err != nil {
 			return err
 		}

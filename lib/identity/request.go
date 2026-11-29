@@ -284,16 +284,21 @@ type OrchSerials struct {
 
 // RestoreRequest is the body of ActionRestore, which root signs offline for a signer that restores
 // itself at its start (ADR 0127): the lowercase hexadecimal SHA-256 of the sealed bundle, the host
-// ID of the signer's Node, and a nonce the restore spends, so the request restores once. Its
-// expiry is at most MaxRestoreTTL after the signer reads it.
+// ID of the signer's Node, a nonce the restored revocation list records for the signer's peers, and
+// the time root signed it. Its expiry is at most MaxRestoreTTL after NotBefore.
 type RestoreRequest struct {
-	BundleSHA256 string `json:"bundleSHA256"`
-	HostID       string `json:"hostID"`
-	Nonce        string `json:"nonce"`
+	BundleSHA256 string    `json:"bundleSHA256"`
+	HostID       string    `json:"hostID"`
+	Nonce        string    `json:"nonce"`
+	NotBefore    time.Time `json:"notBefore"`
 }
 
-// MaxRestoreTTL is the longest a restore request may still have to live when a signer reads it.
+// MaxRestoreTTL is the longest a restore request may live, from its NotBefore to its expiry.
 const MaxRestoreTTL = 24 * time.Hour
+
+// MaxRestoreSkew is how far a restore request's NotBefore may be ahead of the clock of the signer
+// that reads it.
+const MaxRestoreSkew = 5 * time.Minute
 
 // Issued is a certificate a signer issued: DER, its serial in lowercase hexadecimal, and its expiry.
 type Issued struct {

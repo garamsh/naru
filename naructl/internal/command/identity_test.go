@@ -303,9 +303,10 @@ func TestSignerRestore_SignsOfflineRootsOnceOnlyRequestForTheBundlesDigestAndThe
 	assert.Equal(t, hex.EncodeToString(sum[:]), named.BundleSHA256)
 	assert.Equal(t, "control-1", named.HostID)
 	assert.Len(t, named.Nonce, 2*identity.NonceBytes)
+	assert.WithinDuration(t, time.Now(), named.NotBefore, time.Minute, "the request names when root signed it")
 	expiresAt, err := identity.RequestExpiry(signed)
 	require.NoError(t, err)
-	assert.WithinDuration(t, time.Now().Add(2*time.Hour), expiresAt, time.Minute, "--ttl sets the expiry")
+	assert.Equal(t, 2*time.Hour, expiresAt.Sub(named.NotBefore).Round(time.Second), "--ttl sets the expiry from notBefore")
 
 	again := filepath.Join(dir, "again")
 	_, err = run(t, "signer", "restore", "--admin", admin, "--passphrase-file", pass, "--bundle", bundle, "--host-id", "control-1", "--out", again)

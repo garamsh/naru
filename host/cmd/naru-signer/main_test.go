@@ -229,7 +229,7 @@ func TestRunRestore_FillsABlankDirectoryForRootsRequestForThisHostAndRestoresNot
 	bundle, err := s.Bundle(askBundle)
 	require.NoError(t, err)
 	sum := sha256.Sum256(bundle)
-	authz, err := identity.SignRequest(identity.ActionRestore, identity.RestoreRequest{BundleSHA256: hex.EncodeToString(sum[:]), HostID: "control-1", Nonce: strings.Repeat("ab", identity.NonceBytes)},
+	authz, err := identity.SignRequest(identity.ActionRestore, identity.RestoreRequest{BundleSHA256: hex.EncodeToString(sum[:]), HostID: "control-1", Nonce: strings.Repeat("ab", identity.NonceBytes), NotBefore: time.Now()},
 		time.Now().Add(time.Hour), key, root)
 	require.NoError(t, err)
 
