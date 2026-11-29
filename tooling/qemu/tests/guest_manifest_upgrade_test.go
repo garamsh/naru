@@ -56,7 +56,7 @@ func TestNode_UpgradeAcrossAChangedGuestManifestHoldsWithTheConfigurationAsItWas
 		s, err := statusOf(tool, admin)
 		return err == nil && s.Version == changed && s.Slot == "default" && strings.Contains(s.Outcome, "promoted")
 	})
-	assert.NotContains(t, nd.Console(), "initrd has digest", "mvmd took the digests of the image that booted")
+	assert.NotContains(t, consolesOf(t, nd), "guest-initrd.cpio has digest", "mvmd took the digests of the image that booted")
 }
 
 func TestNode_UpgradeAcrossAChangedGuestManifestRollsBackWhenTheStoredConfigurationPinsTheOldDigests(t *testing.T) {
@@ -158,5 +158,5 @@ func TestFleet_AJoinedHostUpgradesAcrossAChangedGuestManifestWithNoHandMadeConfi
 		s, err := parseUpgradeState(r.Stdout)
 		return err == nil && s.Version == changed && s.Slot == "default" && strings.Contains(s.Outcome, "promoted")
 	})
-	assert.NotContains(t, f.node(h).Console(), "initrd has digest", "mvmd took the digests of the image that booted")
+	assert.NotContains(t, consolesOf(t, f.node(h)), "guest-initrd.cpio has digest", "mvmd took the digests of the image that booted")
 }
