@@ -33,6 +33,23 @@ func (h *Host) ClearDataDisk() error {
 	return clearExcept(h.dataMountPoint, ".", keep, holds)
 }
 
+// HoldsSigner reports whether the mounted data disk holds config.SignerDir with any entry in it
+// (ADR 0129). A directory that is not there holds nothing; one that cannot be read is an error.
+func (h *Host) HoldsSigner() (bool, error) {
+	if h.dataMountPoint == "" {
+		return false, errors.New("the data disk is not mounted")
+	}
+	rel, err := filepath.Rel(wire.DataMount, config.SignerDir)
+	if err != nil {
+		return false, err
+	}
+	entries, err := os.ReadDir(filepath.Join(h.dataMountPoint, rel))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return len(entries) > 0, err
+}
+
 // clearExcept removes the entries of the directory rel under root that keep does not name, and
 // clears in the same way each directory that holds names one. It goes on past an entry it cannot
 // remove and returns the first such error.

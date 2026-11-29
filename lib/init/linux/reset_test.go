@@ -100,3 +100,32 @@ func TestWipeDataDisk_DoesNotTouchTheDiskWhenItCannotBeUnmounted(t *testing.T) {
 	got, _ := os.ReadFile(dev)
 	assert.Equal(t, disk, got)
 }
+
+func TestHoldsSigner_IsADataDiskWhoseSignerDirectoryHasAnything(t *testing.T) {
+	mnt := t.TempDir()
+	h := &Host{dataMountPoint: mnt}
+	holds, err := h.HoldsSigner()
+	require.NoError(t, err)
+	assert.False(t, holds, "no signer directory")
+
+	dir := filepath.Join(mnt, "signer")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	holds, err = h.HoldsSigner()
+	require.NoError(t, err)
+	assert.False(t, holds, "an empty signer directory")
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "root.key"), []byte("x"), 0o600))
+	holds, err = h.HoldsSigner()
+	require.NoError(t, err)
+	assert.True(t, holds)
+}
+
+func TestHoldsSigner_RefusesWhatItCannotRead(t *testing.T) {
+	_, err := (&Host{}).HoldsSigner()
+	require.Error(t, err, "a data disk that is not mounted")
+
+	mnt := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(mnt, "signer"), []byte("x"), 0o600))
+	_, err = (&Host{dataMountPoint: mnt}).HoldsSigner()
+	require.Error(t, err, "a signer path that is no directory")
+}

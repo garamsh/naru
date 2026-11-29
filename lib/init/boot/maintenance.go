@@ -104,6 +104,24 @@ func seedSigner(userData []byte) ([]string, []config.File) {
 	}
 }
 
+// signerArgs returns seedSigner's flags and files, or --signer-unknown when the seed does not name
+// the signer and the mounted data disk holds the signer's directory with anything in it, or cannot
+// tell (ADR 0129 item 7). A data disk that is not mounted keeps the seed's word.
+func (h *watchedHost) signerArgs() ([]string, []config.File) {
+	args, files := seedSigner(h.userData)
+	if args != nil || !h.dataMounted {
+		return args, files
+	}
+	holds, err := h.HoldsSigner()
+	switch {
+	case err != nil:
+		return []string{"--signer-unknown=whether the data disk holds the signer's directory cannot be read: " + Reason(err)}, nil
+	case holds:
+		return []string{"--signer-unknown=the seed has no spec.signer and the data disk holds the signer's directory " + config.SignerDir}, nil
+	}
+	return nil, nil
+}
+
 // saveAnchor stores the anchor of a configuration that booted, for a boot that has no seed to read
 // it from. It stores nothing when the configuration names no orch, and a store that cannot take it
 // is logged: the boot goes on.
@@ -218,7 +236,7 @@ func maintain(host *watchedHost, services *watchedServices, configs Configs, ref
 			return
 		}
 	}
-	signerArgs, signerFiles := seedSigner(host.userData)
+	signerArgs, signerFiles := host.signerArgs()
 	if err := host.WriteFiles(append([]config.File{{Path: maintenanceKeyFile, Mode: "0644", Content: anchor.RevocationPublicKey}}, signerFiles...)); err != nil {
 		log.Error("no maintenance mode: write the revocation key and the seed's restore", "err", err)
 		return

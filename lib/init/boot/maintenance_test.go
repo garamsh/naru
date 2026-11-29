@@ -159,6 +159,9 @@ func TestRun_MaintenanceIsToldWhatTheSeedSaysOfTheSigner(t *testing.T) {
 	const signer = "  signer:\n    peerNames: [192.168.0.40]\n"
 	named := strings.Replace(brokenSeed, "kind: NodeConfig\n", "kind: NodeConfig\nmetadata:\n  name: naru-control-1\n", 1)
 	const restore = "    restore:\n      bundle: c2VhbGVk\n      authorisation: '{\"signed\":\"restore\"}'\n      recoveryKey: /k\n      passphraseFile: /p\n"
+	// keyed carries the revocation key itself, for a host whose data disk, and the stored anchor on
+	// it, cannot be read.
+	keyed := brokenSeed + "  host:\n    revocationPublicKey: |\n      " + strings.ReplaceAll(strings.TrimSpace(maintKey), "\n", "\n      ") + "\n"
 	stored := anchor(t, boot.Anchor{OrchURL: "https://orch.example.test:7500", OrchCASHA256: maintSHA, RevocationPublicKey: maintKey})
 	restoreFlags := []string{
 		"--signer-node=naru-control-1",
@@ -166,9 +169,13 @@ func TestRun_MaintenanceIsToldWhatTheSeedSaysOfTheSigner(t *testing.T) {
 		"--signer-restore-bundle=/run/naru-hostd/maintenance-restore.bundle",
 	}
 	for name, c := range map[string]struct {
-		raw   string
-		flags []string
-		wrote map[string]string
+		raw string
+		// holds and holdsErr are what the mounted data disk says of the signer's directory; diskErr
+		// keeps it from being mounted.
+		holds             bool
+		holdsErr, diskErr error
+		flags             []string
+		wrote             map[string]string
 	}{
 		"a seed without spec.signer":      {raw: brokenSeed},
 		"a signer host without a restore": {raw: named + signer, flags: []string{"--signer-node=naru-control-1"}},
@@ -184,6 +191,25 @@ func TestRun_MaintenanceIsToldWhatTheSeedSaysOfTheSigner(t *testing.T) {
 		"a seed with spec.signer and no metadata.name": {
 			raw: brokenSeed + signer + restore, flags: []string{"--signer-unknown=the seed has spec.signer and no metadata.name"},
 		},
+		"a seed without spec.signer on a disk that holds the signer's directory": {
+			raw: brokenSeed, holds: true, flags: []string{"--signer-unknown=the seed has no spec.signer and the data disk holds the signer's directory"},
+		},
+		"a seed without spec.signer on a disk whose signer's directory cannot be read": {
+			raw: brokenSeed, holdsErr: errors.New("permission denied"), flags: []string{"--signer-unknown=whether the data disk holds the signer's directory cannot be read: permission denied"},
+		},
+		"a seed without spec.signer on a disk that cannot be mounted keeps the seed's word": {
+			raw: keyed, holds: true, diskErr: errors.New("no such disk"),
+		},
+		"a signer host on a disk that holds the signer's directory keeps its flags": {
+			raw: named + signer, holds: true, flags: []string{"--signer-node=naru-control-1"},
+		},
+		"a signer host with a restore on a disk that holds the signer's directory keeps its flags": {
+			raw: named + signer + restore, holds: true, flags: restoreFlags,
+			wrote: map[string]string{
+				"/run/naru-hostd/maintenance-restore.authorisation": `{"signed":"restore"}`,
+				"/run/naru-hostd/maintenance-restore.bundle":        "c2VhbGVk",
+			},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := &recorder{raw: c.raw}
@@ -192,6 +218,7 @@ func TestRun_MaintenanceIsToldWhatTheSeedSaysOfTheSigner(t *testing.T) {
 				r.stored = nil
 			}
 			r.anchor, r.hasAnchor = stored, true
+			r.holdsSigner, r.holdsSignerErr, r.diskErr = c.holds, c.holdsErr, c.diskErr
 
 			_, err := runStored(r)
 

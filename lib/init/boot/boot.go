@@ -58,6 +58,9 @@ type Host interface {
 	// ClearDataDisk removes everything on the mounted data disk except the stored configuration:
 	// the reset of scope data (ADR 0082).
 	ClearDataDisk() error
+	// HoldsSigner reports whether the mounted data disk holds the signer's directory with anything
+	// in it, which maintenance mode takes as a host that may run the signer (ADR 0129).
+	HoldsSigner() (bool, error)
 	// WipeDataDisk unmounts the data disk and blanks it, so that the format of a blank disk finds it
 	// blank: the reset of scope all (ADR 0082).
 	WipeDataDisk(config.DataDisk) error
