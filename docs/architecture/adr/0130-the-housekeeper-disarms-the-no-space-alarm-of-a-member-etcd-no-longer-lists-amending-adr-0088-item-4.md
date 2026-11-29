@@ -1,4 +1,4 @@
-# ADR 0129: the housekeeper disarms the no-space alarm of a member etcd no longer lists, amending ADR 0088 item 4
+# ADR 0130: the housekeeper disarms the no-space alarm of a member etcd no longer lists, amending ADR 0088 item 4
 
 > Status: accepted
 > Date: 2026-11-29
