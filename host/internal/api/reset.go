@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"time"
@@ -40,6 +41,23 @@ func (s *Server) routeReset(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/reset", s.reset)
 }
 
+// SignerNode is what a reset knows of the signer a host runs, whose authorities are on the data
+// disk (ADR 0129). Scope all of such a host is refused, and scope data unless the host's
+// configuration holds a restore authorisation that names the signer's Node and has not expired, as
+// the reset clears the signer's directory and the host comes back only by restoring it (ADR 0127).
+type SignerNode struct {
+	// Name is the Node's metadata.name, which the signer restores for and a restore authorisation
+	// names; it is not the host ID a reset is confirmed with.
+	Name string
+	// Unknown is why it cannot be told whether the host runs a signer, which refuses scopes data
+	// and all; "" when it can.
+	Unknown string
+	// Restore returns the host ID spec.signer.restore's authorisation names and when it expires, or
+	// an error when the configuration holds none or it cannot be read. Nil is a configuration that
+	// holds none.
+	Restore func() (hostID string, expiresAt time.Time, err error)
+}
+
 // resetMarker is the file hostd leaves for init, which reads it first after it mounts the data disk.
 type resetMarker struct {
 	Scope string `json:"scope"`
@@ -70,6 +88,10 @@ func (s *Server) reset(w http.ResponseWriter, r *http.Request) {
 		invalid(w, "confirm")
 		return
 	}
+	if msg, code := s.signerRefusal(req.Scope); msg != "" {
+		writeJSON(w, http.StatusConflict, hostapi.ErrorBody{Error: msg, Code: code})
+		return
+	}
 	if req.Scope == hostapi.ResetAll {
 		if msg := s.revokedPair(r.Context()); msg != "" {
 			writeJSON(w, http.StatusConflict, hostapi.ErrorBody{Error: msg, Code: hostapi.CodeRevokedPair})
@@ -92,6 +114,35 @@ func (s *Server) reset(w http.ResponseWriter, r *http.Request) {
 			_ = os.Remove(s.deps.ResetMarker)
 		}
 	}()
+}
+
+// signerRefusal returns why a reset of scope is refused on a host that runs the signer, or may, and
+// the Code it is refused with; "" when it is not (ADR 0129).
+func (s *Server) signerRefusal(scope string) (msg, code string) {
+	n := s.deps.Signer
+	if n == nil || scope == hostapi.ResetStore {
+		return "", ""
+	}
+	if n.Unknown != "" {
+		return "whether this host runs the signer cannot be told, so a reset of scope " + scope + " is refused and scope store is not: " + n.Unknown, hostapi.CodeSignerHost
+	}
+	if scope == hostapi.ResetAll {
+		return "this host runs the signer, whose authorities are on its data disk, so a reset of scope all is refused: re-install the host from the release disks (docs/operate/recover-the-control-plane.md)", hostapi.CodeSignerHost
+	}
+	const why = "this host runs the signer and a reset of scope data clears the signer's directory, so it is refused unless spec.signer.restore holds root's restore authorisation for this Node's metadata.name (ADR 0127), with which the host restores the signer at its next boot: "
+	if n.Restore == nil {
+		return why + "the configuration has no spec.signer.restore", hostapi.CodeSignerRestore
+	}
+	id, expiresAt, err := n.Restore()
+	switch {
+	case err != nil:
+		return why + "spec.signer.restore.authorisation cannot be read: " + err.Error(), hostapi.CodeSignerRestore
+	case id != n.Name:
+		return why + fmt.Sprintf("the authorisation is for host %q, not this Node's metadata.name %q", id, n.Name), hostapi.CodeSignerRestore
+	case !s.now().Before(expiresAt):
+		return why + "the authorisation expired at " + expiresAt.UTC().Format(time.RFC3339) + "; sign another with naructl signer restore", hostapi.CodeSignerRestore
+	}
+	return "", ""
 }
 
 // revokedPair returns why the pair the configuration names cannot serve, or "" when it can, or

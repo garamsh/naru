@@ -45,6 +45,9 @@ type maintenanceOptions struct {
 	// certificate that signed the serving pair maintenance presents after it, as the host API does
 	// (ADR 0124 item 6).
 	clientCA, clientCAStore string
+	// signer is what the reset knows of the signer the host runs, from the seed init read (ADR
+	// 0129); nil on a host that runs none.
+	signer *api.SignerNode
 }
 
 // authorityRetry is how long maintenance waits between attempts to reach orch for its authority.
@@ -231,7 +234,7 @@ func runMaintenance(ctx context.Context, o maintenanceOptions, log *slog.Logger)
 	go prefetch(ctx, revocations, log)
 	srv := api.New(api.Deps{
 		Log: log, Metrics: prometheus.NewRegistry(), Revocations: revocations,
-		HostID: id, ResetMarker: o.resetMarker, Reboot: o.reboot,
+		HostID: id, ResetMarker: o.resetMarker, Reboot: o.reboot, Signer: o.signer,
 	})
 	log.Info("naru-hostd in maintenance mode", "addr", o.listen, "host", id, "reason", o.reason)
 	return srv.ServeHandler(ctx, ln, api.ServerTLS(pair, pool, revocations), srv.MaintenanceHandler(api.MaintenanceInfo{HostID: id, Reason: o.reason}))

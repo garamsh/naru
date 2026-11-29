@@ -144,6 +144,67 @@ func TestRun_ASeedRefusedBeforeTheNetworkIsBroughtUpOnTheNetworkConfigItNames(t 
 	assert.Equal(t, "eth0", r.appliedAll[0].Interfaces[0].Name, "the seed's own network-config, which the refused boot did not apply")
 }
 
+// signerFlags are the flags of hostd's maintenance mode that tell it of the signer (ADR 0129).
+func signerFlags(svc config.Service) []string {
+	var out []string
+	for _, a := range svc.Args {
+		if strings.HasPrefix(a, "--signer-") {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func TestRun_MaintenanceIsToldWhatTheSeedSaysOfTheSigner(t *testing.T) {
+	const signer = "  signer:\n    peerNames: [192.168.0.40]\n"
+	named := strings.Replace(brokenSeed, "kind: NodeConfig\n", "kind: NodeConfig\nmetadata:\n  name: naru-control-1\n", 1)
+	const restore = "    restore:\n      bundle: c2VhbGVk\n      authorisation: '{\"signed\":\"restore\"}'\n      recoveryKey: /k\n      passphraseFile: /p\n"
+	stored := anchor(t, boot.Anchor{OrchURL: "https://orch.example.test:7500", OrchCASHA256: maintSHA, RevocationPublicKey: maintKey})
+	for name, c := range map[string]struct {
+		raw   string
+		flags []string
+		wrote map[string]string
+	}{
+		"a seed without spec.signer":      {raw: brokenSeed},
+		"a signer host without a restore": {raw: named + signer, flags: []string{"--signer-node=naru-control-1"}},
+		"a signer host with a restore": {
+			raw:   named + signer + restore,
+			flags: []string{"--signer-node=naru-control-1", "--signer-restore=/run/naru-hostd/maintenance-restore.authorisation"},
+			wrote: map[string]string{"/run/naru-hostd/maintenance-restore.authorisation": `{"signed":"restore"}`},
+		},
+		"a seed that does not parse": {raw: "not: [a configuration", flags: []string{"--signer-unknown=the seed's user-data does not parse: "}},
+		"no seed":                    {flags: []string{"--signer-unknown=the host has no seed to read spec.signer from"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := &recorder{raw: c.raw}
+			if c.raw == "" {
+				r = seedless(t)
+				r.stored = nil
+			}
+			r.anchor, r.hasAnchor = stored, true
+
+			_, err := runStored(r)
+
+			require.Error(t, err)
+			got := signerFlags(hostd(t, r))
+			require.Len(t, got, len(c.flags), "flags: %v", got)
+			for i, f := range c.flags {
+				assert.True(t, strings.HasPrefix(got[i], f), "%q is %q", got[i], f)
+			}
+			wrote := map[string]string{}
+			for _, f := range r.wrote {
+				if f.Path != "/run/naru-hostd/maintenance-revocation.pub" {
+					wrote[f.Path] = f.Content
+				}
+			}
+			assert.Equal(t, len(c.wrote), len(wrote), "files: %v", wrote)
+			for p, content := range c.wrote {
+				assert.JSONEq(t, content, wrote[p], p)
+			}
+		})
+	}
+}
+
 func TestRun_AHostWhoseNetworkConfigIsUnusableGetsDHCPInMaintenance(t *testing.T) {
 	r := &recorder{raw: brokenSeed, network: "not: [a network"}
 	r.anchor, r.hasAnchor = anchor(t, boot.Anchor{OrchURL: "https://orch.example.test:7500", OrchCASHA256: maintSHA, RevocationPublicKey: maintKey}), true
