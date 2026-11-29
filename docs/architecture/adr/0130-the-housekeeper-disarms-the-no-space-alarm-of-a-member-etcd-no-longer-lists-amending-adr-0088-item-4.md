@@ -16,8 +16,9 @@ Drafted for garamsh/naru#466. It amends item 4 of [ADR 0088](./0088-orch-compact
 ## Decision
 
 1. **Every pass disarms a `NOSPACE` alarm whose member ID is not in the member list**, whatever the databases of the members that remain. No database of that member is left to free, so nothing the housekeeper waits for would ever clear it.
-2. **A member that remains keeps its own rule.** Its alarm is disarmed only under half the quota, as item 4 says; if its database is still over, etcd raises its alarm again at its next write.
-3. **The rest of item 4 stands.**
+2. **Only `NOSPACE` is disarmed.** A `CORRUPT` alarm of a removed member also stays listed and holds the cluster, but it records a divergence of data, not a full disk: no pass can tell that the removal made it moot, and clearing it unseen would hide a corruption from the operator. It is left for the operator to disarm.
+3. **A member that remains keeps its own rule.** Its alarm is disarmed only under half the quota, as item 4 says; if its database is still over, etcd raises its alarm again at its next write.
+4. **The rest of item 4 stands.**
 
 ## Options considered
 
