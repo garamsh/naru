@@ -260,6 +260,22 @@ func TestHousekeeper_DisarmsTheNoSpaceAlarmOfAMemberOnlyOnceItsDatabaseIsWellUnd
 	}
 }
 
+func TestHousekeeper_DisarmsTheNoSpaceAlarmOfARemovedMemberWhateverTheDatabasesOfTheOthers(t *testing.T) {
+	const quota = 512 << 20
+	cl := fakeMembers(3)
+	cl.dbSize, cl.inUse = quota, quota
+	cl.alarms = []*etcdserverpb.AlarmMember{
+		{MemberID: 1, Alarm: etcdserverpb.AlarmType_NOSPACE},
+		{MemberID: 9, Alarm: etcdserverpb.AlarmType_NOSPACE},
+		{MemberID: 8, Alarm: etcdserverpb.AlarmType_CORRUPT},
+	}
+	h := &member.Housekeeper{Client: cl, Quota: quota, Now: time.Now, Log: slog.New(slog.DiscardHandler)}
+
+	require.NoError(t, h.Pass(t.Context()))
+
+	assert.Equal(t, []uint64{9}, cl.disarmed, "the removed member's alarm is disarmed; the control: a member's own, over the quota, is not, nor another kind of alarm")
+}
+
 func TestHousekeeper_DefragmentsNoMemberWhileOneIsOutAndTriesTheRestAfterOneFails(t *testing.T) {
 	const quota = 512 << 20
 	cl := fakeMembers(3)
