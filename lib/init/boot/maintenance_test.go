@@ -181,6 +181,9 @@ func TestRun_MaintenanceIsToldWhatTheSeedSaysOfTheSigner(t *testing.T) {
 		},
 		"a seed that does not parse": {raw: "not: [a configuration", flags: []string{"--signer-unknown=the seed's user-data does not parse: "}},
 		"no seed":                    {flags: []string{"--signer-unknown=the host has no seed to read spec.signer from"}},
+		"a seed with spec.signer and no metadata.name": {
+			raw: brokenSeed + signer + restore, flags: []string{"--signer-unknown=the seed has spec.signer and no metadata.name"},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := &recorder{raw: c.raw}

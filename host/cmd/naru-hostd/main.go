@@ -82,6 +82,7 @@ func main() {
 	flag.Parse()
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	signer := signerFlags{node: *signerName, restore: *signerAuthz, bundle: *signerBndl, unknown: *signerUnk}
+	flag.Visit(func(f *flag.Flag) { signer.nodeSet = signer.nodeSet || f.Name == "signer-node" })
 
 	if *join {
 		os.Exit(runJoin(log, joinOptions{orchURL: *orchURL, orchCA: *orchCA, enrollKey: *joinKey, hostKey: *hostKey, config: *joinConf}))

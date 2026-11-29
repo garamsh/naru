@@ -76,8 +76,9 @@ const (
 
 // seedSigner returns the flags that tell naru-hostd's maintenance mode what the seed says of the
 // signer the host runs, and the files they name (ADR 0129): the signer's flags when the seed has
-// spec.signer, none when it has none, and --signer-unknown when there is no seed or it does not
-// parse, which refuses a reset of scope data or all and leaves scope store.
+// spec.signer under a metadata.name, none when it has no spec.signer, and --signer-unknown when
+// there is no seed, it does not parse, or it has spec.signer and no name for the signer to restore
+// under, which refuses a reset of scope data or all and leaves scope store.
 func seedSigner(userData []byte) ([]string, []config.File) {
 	if len(userData) == 0 {
 		return []string{"--signer-unknown=the host has no seed to read spec.signer from"}, nil
@@ -89,6 +90,9 @@ func seedSigner(userData []byte) ([]string, []config.File) {
 	s := seed.Spec.Signer
 	if s == nil {
 		return nil, nil
+	}
+	if seed.Metadata.Name == "" {
+		return []string{"--signer-unknown=the seed has spec.signer and no metadata.name, which a restore authorisation names"}, nil
 	}
 	args := []string{"--signer-node=" + seed.Metadata.Name}
 	if s.Restore == nil {

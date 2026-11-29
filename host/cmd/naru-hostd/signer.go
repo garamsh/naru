@@ -17,17 +17,27 @@ import (
 // nodeSet is whether --signer-node was given, empty or not.
 type signerFlags struct {
 	node, restore, bundle, unknown string
+	nodeSet                        bool
+}
+
+// set reports whether any of the flags was given.
+func (f signerFlags) set() bool {
+	return f.nodeSet || f.node != "" || f.restore != "" || f.bundle != "" || f.unknown != ""
 }
 
 // signerNode is what a reset knows of the signer the host runs, from the flags init writes (ADR
 // 0129): the Node's metadata.name when it runs one, spec.signer.restore's authorisation and bundle
-// and, in maintenance mode, why init could not tell. It is nil when it runs none.
+// and, in maintenance mode, why init could not tell. It is nil only when no signer flag was given.
+// A signer flag without a name fails closed, as a host that cannot tell: a check against an empty
+// name would be no check.
 func signerNode(f signerFlags) *api.SignerNode {
 	switch {
+	case !f.set():
+		return nil
 	case f.unknown != "":
 		return &api.SignerNode{Unknown: f.unknown}
 	case f.node == "":
-		return nil
+		return &api.SignerNode{Unknown: "init gave a signer flag but no --signer-node name"}
 	}
 	n := &api.SignerNode{Name: f.node}
 	if f.restore != "" || f.bundle != "" {

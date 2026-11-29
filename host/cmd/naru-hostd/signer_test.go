@@ -94,9 +94,9 @@ func TestReadRestore_RefusesAMissingOrUnreadableBundle(t *testing.T) {
 	require.ErrorContains(t, err, "base64")
 }
 
-func TestSignerNode_IsNilOnAHostThatRunsNone(t *testing.T) {
+func TestSignerNode_IsNilOnlyOnAHostThatTellsItRunsNone(t *testing.T) {
 	assert.Nil(t, signerNode(signerFlags{}), "a host that runs no signer")
-	n := signerNode(signerFlags{node: "naru-control-1"})
+	n := signerNode(signerFlags{node: "naru-control-1", nodeSet: true})
 	require.NotNil(t, n)
 	assert.Equal(t, "naru-control-1", n.Name, "the name a restore authorisation names")
 	assert.Empty(t, n.Unknown)
@@ -107,10 +107,25 @@ func TestSignerNode_IsNilOnAHostThatRunsNone(t *testing.T) {
 
 	exp := time.Now().Add(time.Hour).Truncate(time.Second)
 	file := signedRequest(t, identity.ActionRestore, identity.RestoreRequest{HostID: "control-1"}, exp)
-	n = signerNode(signerFlags{node: "naru-control-1", restore: file, bundle: bundleFile(t, []byte("sealed"))})
+	n = signerNode(signerFlags{node: "naru-control-1", nodeSet: true, restore: file, bundle: bundleFile(t, []byte("sealed"))})
 	require.NotNil(t, n.Restore)
 	r, err := n.Restore()
 	require.NoError(t, err)
 	assert.Equal(t, "control-1", r.Request.HostID)
 	assert.True(t, r.ExpiresAt.Equal(exp))
+}
+
+func TestSignerNode_ASignerFlagWithoutANameIsAHostThatCannotTell(t *testing.T) {
+	for name, f := range map[string]signerFlags{
+		"an empty --signer-node":                 {nodeSet: true},
+		"--signer-restore without a name":        {restore: "/run/naru-hostd/maintenance-restore.authorisation"},
+		"--signer-restore-bundle without a name": {bundle: "/run/naru-hostd/maintenance-restore.bundle"},
+		"an empty --signer-node with a restore":  {nodeSet: true, restore: "/run/x", bundle: "/run/y"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			n := signerNode(f)
+			require.NotNil(t, n, "a signer flag is never a host that runs none")
+			assert.NotEmpty(t, n.Unknown, "it refuses scopes data and all")
+		})
+	}
 }
