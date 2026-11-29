@@ -67,7 +67,7 @@ func newRoot() *cobra.Command {
 	root := &cobra.Command{
 		Use:           "naructl",
 		Short:         "the operator's tool for a naru cluster",
-		Long:          "naructl makes a cluster's authorities, each Node's user data and each operator's identity, and calls the Node API, the host API and orch.",
+		Long:          "naructl writes each Node's user data and the host profile, makes each operator's identity, and calls the Node API, the host API, the signer and orch.",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Args:          cobra.ArbitraryArgs,
@@ -220,11 +220,7 @@ func hostCommands() *cobra.Command {
 
 // genCommands is gen: what writes files, offline.
 func genCommands() *cobra.Command {
-	return parent("gen", "write authorities, client files and Node user data",
-		leaf("api-ca", "write the Node API authority, api/ca.pem and api/ca.key", genAuthority(apiAuthority)),
-		leaf("host-ca", "write the host API authority, host/ca.pem and host/ca.key", genAuthority(hostAuthority)),
-		leaf("api-client", "write a client file for the Node API", genAPIClient),
-		leaf("host-client", "write a client file for the host API (naru-hostd, port 7443)", genHostClient),
+	return parent("gen", "write the host profile and Node user data",
 		leaf("host-profile", "write the fleet-wide inputs orch builds each joined host's configuration from", genHostProfile),
 		leaf("node", "write a Node's user data", genNode),
 	)

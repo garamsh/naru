@@ -603,7 +603,7 @@ type eachSigner struct {
 func addEachSignerFlags(fs *pflag.FlagSet, admin, pass *string) eachSigner {
 	return eachSigner{
 		sockets:    fs.StringArray("socket", nil, "a naru-signer's unix socket on this host; repeat it for each signer"),
-		config:     fs.String("config", "", "the Node API client file gen api-client wrote, an admin's, to reach each signer through its Node's API"),
+		config:     fs.String("config", "", "an admin's Node API client file, of an authority a naructl before gen api-ca was removed made, to reach each signer through its Node's API"),
 		endpoints:  fs.StringArray("endpoint", nil, "with --config or --host-ca, a Node that runs a signer: an IP address with or without a port; repeat it for each signer (default the client file's first endpoint)"),
 		serverName: serverNameFlag(fs),
 		hostCA:     fs.String("host-ca", "", "in place of --config, reach each signer through the Node API of each --endpoint as --admin: the authority the Nodes' certificates chain to, PEM (naructl signer ca --authority host)"),

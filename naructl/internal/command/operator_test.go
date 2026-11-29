@@ -427,7 +427,7 @@ func TestSignerRotateHost_RevokesNothingWhenTheSignerOrTheHostRefuses(t *testing
 
 func TestSignerRotateHost_ReachesTheSignerThroughANodesAPIWithTheHostAuthorityAndRefusesAMissingRoute(t *testing.T) {
 	dep := newDeployment(t)
-	mustRun(t, "gen", "host-ca", "--ca-dir", dep.ca)
+	dep.authority(t, "host")
 	pool := x509.NewCertPool()
 	pool.AddCert(caOf(t).cert)
 	f := startFakeSigner(t, pool)
