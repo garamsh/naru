@@ -1,6 +1,6 @@
 # ADR 0077: the signer rotates a host's pair with the old serial revoked, registers offline pairs by serial, and hostd refuses a revoked key
 
-> Status: accepted
+> Status: accepted; item 4 superseded in part by [ADR 0125](./0125-a-signer-issues-its-own-node-a-host-certificate-which-the-node-api-and-hostd-serve-and-the-apis-trust-the-signers-operator-and-orch-authorities-so-no-person-makes-their-authorities-superseding-adr-0017-and-0121-in-part.md) item 8 (rotate-host reaches the host as `--admin`)
 > Date: 2026-11-16
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
