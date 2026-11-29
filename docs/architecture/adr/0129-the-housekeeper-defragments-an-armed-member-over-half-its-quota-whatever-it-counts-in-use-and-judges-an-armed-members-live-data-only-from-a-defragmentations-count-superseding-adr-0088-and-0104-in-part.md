@@ -1,0 +1,38 @@
+# ADR 0129: the housekeeper defragments an armed member over half its quota whatever it counts in use, and judges an armed member's live data only from a defragmentation's count, superseding ADR 0088 and 0104 in part
+
+> Status: accepted
+> Date: 2026-11-29
+
+Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
+
+Drafted for garamsh/naru#466. It supersedes, in [ADR 0088](./0088-orch-compacts-defragments-and-bounds-its-etcd-by-a-share-of-the-data-disk-drops-events-by-age-removes-a-member-that-stays-out-for-it-to-rejoin-empty-and-init-grows-the-data-file-system-to-its-disk.md) item 4, the condition that the live data of an armed member be under half the quota for it to be defragmented, and the judgment of a member's live data from any status; and, in [ADR 0104](./0104-the-housekeeper-defragments-a-database-at-eighty-percent-of-its-quota-with-a-tenth-of-the-file-free-in-place-of-an-eighth-of-the-quota-and-half-free-amending-adr-0088-item-4.md) item 2, the alarm's condition it keeps.
+
+## Context
+
+- **ADR 0088 item 4 defragments an armed member only while its live data is under half the quota**, as its status counts it (`DbSizeInUse`), and logs an error and reports, from the same count, a member whose live data is half the quota or more.
+- **etcd counts the pages in use only as it begins a write transaction after a commit, and the pages a commit freed are pending then, not free.** In etcd v3.6.16 `begin` in `server/storage/backend/backend.go` sets `sizeInUse` to the file's size less bbolt's free pages, which leave out the pending ones, and the backend commits only while writes are pending. While the no-space alarm is armed etcd refuses every write, so after a compaction the count stays as of before it until something defragments the member, which the condition above refuses to do on that count.
+- **Seen in the fleet test of the alarm being disarmed** (#466, 1 run in 5): the armed member counted 8,073,216 of an 8,388,608-byte quota in use for three minutes after the compactions; no pass defragmented it, each pass logged that its live data was over half the quota and told the operator to raise it, and the cluster stayed read-only.
+- **Reproduced in process** with three embedded members, a quota of 8 MiB, writes of 100 KiB under one key until `database space exceeded`, and a compaction of that history: the member that served the compaction then counts about 120 KB in use, and the others, an armed one among them, go on counting more than half the quota with under a tenth of the file free, so `ShouldDefrag` does not fire either; the housekeeper of ADR 0088 leaves the alarm armed for as long as it is watched.
+
+## Decision
+
+1. **A member whose no-space alarm is armed and whose database is at least half the quota is defragmented**, whatever its status counts in use, one member at a time and only while every member answers, as ADR 0088 item 4 says of a defragmentation. The alarm is then disarmed by the database's size, read again, as item 4 says.
+2. **The live data of an armed member is judged only from the status read after a defragmentation in the same pass**, which counts it again. A pass that defragments no armed member, as while a member is out, logs and reports nothing about it. A member whose alarm is not armed is judged from its status as before: its writes keep the count current.
+3. **`ShouldDefrag`, ADR 0104 item 1, stands**, for a member whose alarm is not armed, and so does the rest of ADR 0088 item 4.
+
+## Options considered
+
+- **Write to the cluster to have etcd count again.** The alarm refuses the write that would.
+- **Judge the free pages from the database size alone.** It cannot tell a history the compaction freed from live data, which only a recount does; a defragmentation is that recount and the one thing that frees the pages.
+- **Wait for the periodic compaction's next commit.** No commit follows while the alarm is armed, which is the case to be cleared.
+
+## Consequences
+
+- A cluster whose history filled the quota is defragmented and takes writes again in the first pass after the compaction, as one whose count was current.
+- A member whose live data is truly over half the quota is defragmented in every pass while its alarm is armed, a pause of the member in a cluster that is read-only already, and the error and report come from the count the defragmentation made, so they no longer tell the operator to raise a quota on a count from before the compaction.
+- `TestHousekeeper_DisarmsTheNoSpaceAlarmOnceAHistoryThatFilledTheQuotaIsCompactedWithNoFurtherWrite` holds the in-process repro, and the fleet test of the alarm being disarmed asserts it on the product.
+
+## Signs the decision was wrong
+
+- etcd begins to count the pages a compaction frees at its own commit: the armed condition then has the count it needed, and the defragmentation of a member whose live data is over the line can stop.
+- The defragmentation of every pass of a full member is felt in a large quota: the pass then defragments an armed member only once per compaction, which it learns from the revision etcd compacted to.

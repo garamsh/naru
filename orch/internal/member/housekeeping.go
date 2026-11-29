@@ -199,13 +199,22 @@ func (h *Housekeeper) Pass(ctx context.Context) error {
 		armed := slices.IndexFunc(alarms.Alarms, func(a *etcdserverpb.AlarmMember) bool {
 			return a.Alarm == etcdserverpb.AlarmType_NOSPACE && a.MemberID == p.member.ID
 		})
+		// etcd counts the pages in use when it commits a write, and an armed alarm refuses every write,
+		// so an armed member's count is as of its last write until a defragmentation counts it again.
+		current := armed < 0
 		if len(down) == 0 {
-			errs = append(errs, h.defrag(ctx, p, armed >= 0))
+			st, err := h.defrag(ctx, p, armed >= 0)
+			errs = append(errs, err)
+			if st != nil {
+				p.status, current = st, true
+			}
 		}
 		if armed >= 0 {
 			errs = append(errs, h.disarm(ctx, p, alarms.Alarms[armed]))
 		}
-		h.checkFit(ctx, p)
+		if current {
+			h.checkFit(ctx, p)
+		}
 	}
 	// etcd keeps the alarm of a member it removed, and it holds the cluster read-only as any other
 	// does, though no database of that member is left to free.
@@ -265,21 +274,28 @@ func (h *Housekeeper) note(all, down, unstarted []*etcdserverpb.Member) {
 }
 
 // defrag defragments a member whose database ShouldDefrag, or whose no-space alarm is armed and
-// whose database is over the line for disarming it while its data is under: freeing the pages is
-// what lets the alarm be cleared.
-func (h *Housekeeper) defrag(ctx context.Context, p probe, armed bool) error {
-	line := h.Quota / DisarmShare
-	frees := armed && p.status.DbSize >= line && p.status.DbSizeInUse < line
+// whose database is over the line for disarming it, whatever it counts in use: the count is as of
+// the last write, before a compaction freed the pages, and freeing them is what lets the alarm be
+// cleared. It returns the member's status after a defragmentation, which counts them again, and nil
+// when it ran none.
+func (h *Housekeeper) defrag(ctx context.Context, p probe, armed bool) (*clientv3.StatusResponse, error) {
+	frees := armed && p.status.DbSize >= h.Quota/DisarmShare
 	if !frees && !ShouldDefrag(h.Quota, p.status.DbSize, p.status.DbSizeInUse) {
-		return nil
+		return nil, nil
 	}
 	dctx, cancel := context.WithTimeout(ctx, defragTimeout)
 	defer cancel()
 	if _, err := h.Client.Defragment(dctx, p.member.ClientURLs[0]); err != nil {
-		return fmt.Errorf("defragment %s: %w", p.member.Name, err)
+		return nil, fmt.Errorf("defragment %s: %w", p.member.Name, err)
 	}
 	h.Log.Info("defragmented a member", "member", p.member.Name, "dbBytes", p.status.DbSize, "inUseBytes", p.status.DbSizeInUse)
-	return nil
+	pctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	st, err := h.Client.Status(pctx, p.member.ClientURLs[0])
+	if err != nil {
+		return nil, fmt.Errorf("status of %s after defragmenting it: %w", p.member.Name, err)
+	}
+	return st, nil
 }
 
 // disarm clears the no-space alarm raised by a member whose database, as it is now, is under a
