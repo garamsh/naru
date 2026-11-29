@@ -316,7 +316,11 @@ func signerRotateHost(fs *pflag.FlagSet) runner {
 
 		served, err := hc.install(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: issued.Certificate}), pem.EncodeToMemory(&pem.Block{Type: keyBlock, Bytes: keyDER}))
 		if err != nil {
-			return fmt.Errorf("the host did not take the new pair, so its old pair is still valid and in use (the new serial %s is revoked by the next rotation): %w", issued.Serial, err)
+			err = fmt.Errorf("the host did not take the new pair, so its old pair is still valid and in use (the new serial %s is revoked by the next rotation): %w", issued.Serial, err)
+			if refusedPerson(err) {
+				err = fmt.Errorf("%w; the host refused --admin's certificate: a host an earlier gen node wrote trusts no operator authority of the signer, so add it to the host's client authorities first (docs/operate/rotate-a-host.md, \"let it take <admin>\")", err)
+			}
+			return err
 		}
 		if served != issued.Serial {
 			return fmt.Errorf("the host reports with serial %s, not the new %s, so the old pair is not revoked", served, issued.Serial)
@@ -402,6 +406,25 @@ func rotateSignerRoute(fs *pflag.FlagSet, sg signerFlags) (signerFlags, error) {
 	return sg, nil
 }
 
+// refusedPerson reports whether err is a host API's refusal of the person's certificate: a
+// handshake the host ended with an alert, or 401 or 403.
+func refusedPerson(err error) bool {
+	var alert *net.OpError
+	var status hostStatusError
+	return errors.As(err, &alert) && alert.Op == "remote error" ||
+		errors.As(err, &status) && (status.code == http.StatusUnauthorized || status.code == http.StatusForbidden)
+}
+
+// hostStatusError is a host API answer that is not 200.
+type hostStatusError struct {
+	code    int
+	message string
+}
+
+func (e hostStatusError) Error() string {
+	return fmt.Sprintf("the host API answered %d: %s", e.code, e.message)
+}
+
 // hostClientOf is the host API client of rotate-host: the person file f, verified against its
 // authority, at endpoint, which must present a certificate of hostID. Every host's certificate
 // chains to the same authority, so the chain alone does not tell one host from another.
@@ -455,7 +478,7 @@ func (h hostPair) install(certPEM, keyPEM []byte) (string, error) {
 			Error string `json:"error"`
 		}
 		_ = json.Unmarshal(answer, &e)
-		return "", fmt.Errorf("the host API answered %d: %s", resp.StatusCode, e.Error)
+		return "", hostStatusError{code: resp.StatusCode, message: e.Error}
 	}
 	var out struct {
 		Serial string `json:"serial"`

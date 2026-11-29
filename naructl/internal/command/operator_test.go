@@ -467,6 +467,7 @@ func TestSignerRotateHost_RevokesNothingWhenTheSignerOrTheHostRefuses(t *testing
 	h.status = http.StatusBadGateway
 	_, err = run(t, args...)
 	require.ErrorContains(t, err, "old pair is still valid and in use")
+	assert.NotContains(t, err.Error(), "let it take", "a host that fails otherwise took --admin")
 	assert.NotContains(t, f.got, "/v1/retire-host", "a host that did not take the pair leaves the old serials unrevoked")
 }
 
@@ -532,6 +533,26 @@ func rotateOnce(t *testing.T, setup func(h *fakeHost)) ([]string, *fakeSigner, e
 	admin, pass := adminFile(t, identity.RoleOperator, "pw")
 	_, err := run(t, "signer", "rotate-host", "--admin", admin, "--passphrase-file", pass, "--host-id", "h-1", "--host-ca", h.ca, "--host", h.addr, "--host-server-name", "example.com", "--socket", f.socket)
 	return order, f, err
+}
+
+func TestSignerRotateHost_RefusedByAHostThatTrustsNoOperatorAuthorityNamesTheStepThatLetsItTakeAdmin(t *testing.T) {
+	// An earlier gen node gave hostd --client-ca holding its gen host-ca and orch's authority.
+	oldHostCA, orchCA := otherAuthority(t, "gen host-ca"), otherAuthority(t, "orch")
+
+	order, f, err := rotateOnce(t, func(h *fakeHost) { h.trust(oldHostCA.Leaf, orchCA.Leaf) })
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "old pair is still valid and in use")
+	assert.Contains(t, err.Error(), `docs/operate/rotate-a-host.md, "let it take <admin>"`, "the refusal names the runbook's step")
+	assert.Equal(t, []string{"signer /v1/reissue-host"}, order, "the host took no PUT")
+	assert.NotContains(t, f.got, "/v1/retire-host")
+
+	_, _, err = rotateOnce(t, func(h *fakeHost) { h.status = http.StatusForbidden })
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `"let it take <admin>"`, "a host that takes the handshake and refuses the role names the step too")
+
+	order, _, err = rotateOnce(t, func(h *fakeHost) { h.trust(oldHostCA.Leaf, orchCA.Leaf, caOf(t).cert) })
+	require.NoError(t, err, "the step adds the operator authority to the host's client authorities")
+	assert.Equal(t, []string{"signer /v1/reissue-host", "PUT /v1/identity", "signer /v1/retire-host"}, order)
 }
 
 func TestSignerRotateHost_SendsNothingToAHostWhoseCertificateIsAnotherHostsAndRevokesNothing(t *testing.T) {
