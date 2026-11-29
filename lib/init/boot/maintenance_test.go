@@ -160,6 +160,11 @@ func TestRun_MaintenanceIsToldWhatTheSeedSaysOfTheSigner(t *testing.T) {
 	named := strings.Replace(brokenSeed, "kind: NodeConfig\n", "kind: NodeConfig\nmetadata:\n  name: naru-control-1\n", 1)
 	const restore = "    restore:\n      bundle: c2VhbGVk\n      authorisation: '{\"signed\":\"restore\"}'\n      recoveryKey: /k\n      passphraseFile: /p\n"
 	stored := anchor(t, boot.Anchor{OrchURL: "https://orch.example.test:7500", OrchCASHA256: maintSHA, RevocationPublicKey: maintKey})
+	restoreFlags := []string{
+		"--signer-node=naru-control-1",
+		"--signer-restore=/run/naru-hostd/maintenance-restore.authorisation",
+		"--signer-restore-bundle=/run/naru-hostd/maintenance-restore.bundle",
+	}
 	for name, c := range map[string]struct {
 		raw   string
 		flags []string
@@ -168,9 +173,11 @@ func TestRun_MaintenanceIsToldWhatTheSeedSaysOfTheSigner(t *testing.T) {
 		"a seed without spec.signer":      {raw: brokenSeed},
 		"a signer host without a restore": {raw: named + signer, flags: []string{"--signer-node=naru-control-1"}},
 		"a signer host with a restore": {
-			raw:   named + signer + restore,
-			flags: []string{"--signer-node=naru-control-1", "--signer-restore=/run/naru-hostd/maintenance-restore.authorisation"},
-			wrote: map[string]string{"/run/naru-hostd/maintenance-restore.authorisation": `{"signed":"restore"}`},
+			raw: named + signer + restore, flags: restoreFlags,
+			wrote: map[string]string{
+				"/run/naru-hostd/maintenance-restore.authorisation": `{"signed":"restore"}`,
+				"/run/naru-hostd/maintenance-restore.bundle":        "c2VhbGVk",
+			},
 		},
 		"a seed that does not parse": {raw: "not: [a configuration", flags: []string{"--signer-unknown=the seed's user-data does not parse: "}},
 		"no seed":                    {flags: []string{"--signer-unknown=the host has no seed to read spec.signer from"}},
@@ -197,10 +204,10 @@ func TestRun_MaintenanceIsToldWhatTheSeedSaysOfTheSigner(t *testing.T) {
 					wrote[f.Path] = f.Content
 				}
 			}
-			assert.Equal(t, len(c.wrote), len(wrote), "files: %v", wrote)
-			for p, content := range c.wrote {
-				assert.JSONEq(t, content, wrote[p], p)
+			if len(wrote) == 0 {
+				wrote = nil
 			}
+			assert.Equal(t, c.wrote, wrote, "files")
 		})
 	}
 }

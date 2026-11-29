@@ -172,10 +172,21 @@ func TestReset_ScopeAllIsRefusedWhileThePairThatWouldServeIsRevoked(t *testing.T
 // resetNow is the clock of the resets of a host that runs the signer.
 var resetNow = time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
 
-// restoreFor is a SignerNode.Restore that reads an authorisation for id expiring at expiresAt, or
-// fails with err.
-func restoreFor(id string, expiresAt time.Time, err error) func() (string, time.Time, error) {
-	return func() (string, time.Time, error) { return id, expiresAt, err }
+// validRestore is a spec.signer.restore the signer of naru-host-1 would take at resetNow: for that
+// Node and the bundle beside it, signed a minute ago and expiring in an hour.
+func validRestore() SignerRestore {
+	return SignerRestore{
+		Request:      identity.RestoreRequest{BundleSHA256: "b1", HostID: "naru-host-1", NotBefore: resetNow.Add(-time.Minute)},
+		ExpiresAt:    resetNow.Add(time.Hour),
+		BundleSHA256: "b1",
+	}
+}
+
+// restoreWith is a SignerNode.Restore that reads validRestore changed by change.
+func restoreWith(change func(*SignerRestore)) func() (SignerRestore, error) {
+	r := validRestore()
+	change(&r)
+	return func() (SignerRestore, error) { return r, nil }
 }
 
 // refusedWith asserts that a reset of scope was refused with 409 and code, and left no marker.
@@ -200,17 +211,27 @@ func (re *resetEnv) accepted(t *testing.T, scope string) {
 	<-re.rebooted
 }
 
-func TestReset_ASignerHostsDataIsResetOnlyWithARestoreForItThatHasNotExpired(t *testing.T) {
+func TestReset_ASignerHostsDataIsResetOnlyWithARestoreTheSignerWouldTake(t *testing.T) {
 	for _, c := range []struct {
 		name    string
-		restore func() (string, time.Time, error)
+		restore func() (SignerRestore, error)
 		says    string
 	}{
 		{"no spec.signer.restore", nil, "no spec.signer.restore"},
-		{"an authorisation that cannot be read", restoreFor("", time.Time{}, errors.New("not a signed request")), "not a signed request"},
-		{"an authorisation for another host", restoreFor("naru-host-2", resetNow.Add(time.Hour), nil), `"naru-host-2"`},
-		{"an authorisation for the host ID, not the Node's metadata.name", restoreFor("host-1", resetNow.Add(time.Hour), nil), `"host-1"`},
-		{"an authorisation that expired", restoreFor("naru-host-1", resetNow, nil), "expired"},
+		{"an authorisation that cannot be read", func() (SignerRestore, error) { return SignerRestore{}, errors.New("not a signed request") }, "not a signed request"},
+		{"an authorisation for another host", restoreWith(func(r *SignerRestore) { r.Request.HostID = "naru-host-2" }), `"naru-host-2"`},
+		{"an authorisation for the host ID, not the Node's metadata.name", restoreWith(func(r *SignerRestore) { r.Request.HostID = "host-1" }), `"host-1"`},
+		{"an authorisation for another bundle", restoreWith(func(r *SignerRestore) { r.Request.BundleSHA256 = "b2" }), "not spec.signer.restore.bundle"},
+		{"an authorisation signed too far ahead of the clock", restoreWith(func(r *SignerRestore) {
+			r.Request.NotBefore = resetNow.Add(identity.MaxRestoreSkew + time.Second)
+		}), "ahead of this host's clock"},
+		{"an authorisation that lives longer than the signer allows", restoreWith(func(r *SignerRestore) {
+			r.Request.NotBefore = r.ExpiresAt.Add(-identity.MaxRestoreTTL - time.Second)
+		}), "more than " + identity.MaxRestoreTTL.String()},
+		{"an authorisation that expired", restoreWith(func(r *SignerRestore) { r.ExpiresAt = resetNow }), "less than " + RestoreMargin.String()},
+		{"an authorisation with less than the margin left", restoreWith(func(r *SignerRestore) {
+			r.ExpiresAt = resetNow.Add(RestoreMargin - time.Second)
+		}), "which the reboot before the signer restores needs"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			re := startSignerReset(t, nil, nil, &SignerNode{Name: "naru-host-1", Restore: c.restore})
@@ -219,14 +240,23 @@ func TestReset_ASignerHostsDataIsResetOnlyWithARestoreForItThatHasNotExpired(t *
 			assert.Contains(t, msg, c.says)
 		})
 	}
-	t.Run("the control: a restore for the Node's metadata.name that has not expired", func(t *testing.T) {
-		re := startSignerReset(t, nil, nil, &SignerNode{Name: "naru-host-1", Restore: restoreFor("naru-host-1", resetNow.Add(time.Second), nil)})
+	t.Run("the control: a restore for the Node's metadata.name with the margin left", func(t *testing.T) {
+		re := startSignerReset(t, nil, nil, &SignerNode{Name: "naru-host-1", Restore: restoreWith(func(r *SignerRestore) {
+			r.ExpiresAt = resetNow.Add(RestoreMargin)
+			r.Request.NotBefore = resetNow.Add(identity.MaxRestoreSkew)
+		})})
+		re.accepted(t, hostapi.ResetData)
+	})
+	t.Run("the control: a restore that lives exactly as long as the signer allows", func(t *testing.T) {
+		re := startSignerReset(t, nil, nil, &SignerNode{Name: "naru-host-1", Restore: restoreWith(func(r *SignerRestore) {
+			r.Request.NotBefore = r.ExpiresAt.Add(-identity.MaxRestoreTTL)
+		})})
 		re.accepted(t, hostapi.ResetData)
 	})
 }
 
 func TestReset_ScopeAllOfASignerHostIsRefusedEvenWithARestoreAndScopeStoreIsNot(t *testing.T) {
-	re := startSignerReset(t, nil, nil, &SignerNode{Name: "naru-host-1", Restore: restoreFor("naru-host-1", resetNow.Add(time.Hour), nil)})
+	re := startSignerReset(t, nil, nil, &SignerNode{Name: "naru-host-1", Restore: restoreWith(func(*SignerRestore) {})})
 
 	msg := re.refusedWith(t, hostapi.ResetAll, hostapi.CodeSignerHost)
 	assert.Contains(t, msg, "re-install the host from the release disks")
@@ -235,7 +265,7 @@ func TestReset_ScopeAllOfASignerHostIsRefusedEvenWithARestoreAndScopeStoreIsNot(
 }
 
 func TestReset_AHostThatCannotTellWhetherItRunsTheSignerTakesOnlyScopeStore(t *testing.T) {
-	re := startSignerReset(t, nil, nil, &SignerNode{Unknown: "the seed does not parse", Restore: restoreFor("naru-host-1", resetNow.Add(time.Hour), nil)})
+	re := startSignerReset(t, nil, nil, &SignerNode{Unknown: "the seed does not parse", Restore: restoreWith(func(*SignerRestore) {})})
 
 	for _, scope := range []string{hostapi.ResetData, hostapi.ResetAll} {
 		assert.Contains(t, re.refusedWith(t, scope, hostapi.CodeSignerHost), "the seed does not parse")

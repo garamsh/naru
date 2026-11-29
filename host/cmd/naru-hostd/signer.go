@@ -1,52 +1,73 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
-	"time"
+	"strings"
 
 	"github.com/garamsh/naru/host/internal/api"
 	"github.com/garamsh/naru/lib/identity"
 )
 
+// signerFlags are the flags init writes to tell hostd of the signer the host runs (ADR 0129).
+// nodeSet is whether --signer-node was given, empty or not.
+type signerFlags struct {
+	node, restore, bundle, unknown string
+}
+
 // signerNode is what a reset knows of the signer the host runs, from the flags init writes (ADR
-// 0129): the Node's metadata.name when it runs one, the file of spec.signer.restore's
-// authorisation and, in maintenance mode, why init could not tell. It is nil on a host that runs
-// none.
-func signerNode(name, restoreFile, unknown string) *api.SignerNode {
-	if name == "" && unknown == "" {
+// 0129): the Node's metadata.name when it runs one, spec.signer.restore's authorisation and bundle
+// and, in maintenance mode, why init could not tell. It is nil when it runs none.
+func signerNode(f signerFlags) *api.SignerNode {
+	switch {
+	case f.unknown != "":
+		return &api.SignerNode{Unknown: f.unknown}
+	case f.node == "":
 		return nil
 	}
-	n := &api.SignerNode{Name: name, Unknown: unknown}
-	if restoreFile != "" {
-		n.Restore = func() (string, time.Time, error) { return readRestore(restoreFile) }
+	n := &api.SignerNode{Name: f.node}
+	if f.restore != "" || f.bundle != "" {
+		n.Restore = func() (api.SignerRestore, error) { return readRestore(f.restore, f.bundle) }
 	}
 	return n
 }
 
-// readRestore returns the host ID that the restore authorisation in file names and when it
-// expires. It does not verify the signature: the signer does when it restores, and a reset only
-// asks whether the host would restore it at its next boot.
-func readRestore(file string) (string, time.Time, error) {
-	data, err := os.ReadFile(file)
+// readRestore reads spec.signer.restore as init wrote it: the restore request in the authorisation
+// file, when it expires, and the SHA-256 of the sealed bundle in bundleFile, which holds its base64
+// text as naru-signer restore reads it. It does not verify the signature: the signer does when it
+// restores, and a reset only asks whether the host would restore it at its next boot.
+func readRestore(authorisationFile, bundleFile string) (api.SignerRestore, error) {
+	var r api.SignerRestore
+	data, err := os.ReadFile(authorisationFile)
 	if err != nil {
-		return "", time.Time{}, err
+		return r, err
 	}
 	action, body, err := identity.ReadRequest(data)
 	if err != nil {
-		return "", time.Time{}, err
+		return r, err
 	}
 	if action != identity.ActionRestore {
-		return "", time.Time{}, fmt.Errorf("it is a request to %s, not to %s", action, identity.ActionRestore)
+		return r, fmt.Errorf("it is a request to %s, not to %s", action, identity.ActionRestore)
 	}
-	var req identity.RestoreRequest
-	if err := json.Unmarshal(body, &req); err != nil {
-		return "", time.Time{}, fmt.Errorf("its body is not a restore request: %w", err)
+	if err := json.Unmarshal(body, &r.Request); err != nil {
+		return r, fmt.Errorf("its body is not a restore request: %w", err)
 	}
-	expiresAt, err := identity.RequestExpiry(data)
+	if r.ExpiresAt, err = identity.RequestExpiry(data); err != nil {
+		return r, err
+	}
+	text, err := os.ReadFile(bundleFile)
 	if err != nil {
-		return "", time.Time{}, err
+		return r, fmt.Errorf("the bundle: %w", err)
 	}
-	return req.HostID, expiresAt, nil
+	sealed, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(text)))
+	if err != nil {
+		return r, fmt.Errorf("the bundle holds no base64 text: %w", err)
+	}
+	sum := sha256.Sum256(sealed)
+	r.BundleSHA256 = hex.EncodeToString(sum[:])
+	return r, nil
 }

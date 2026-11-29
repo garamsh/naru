@@ -456,12 +456,13 @@ func TestParse_HostdIsToldItRunsTheSignerAndWhereItsRestoreIs(t *testing.T) {
 	restore := hostdArgs(restoreDoc(t))
 	assert.Contains(t, restore, "--signer-node=host-1", "the metadata.name a restore authorisation names")
 	assert.Contains(t, restore, "--signer-restore="+config.SignerRestoreAuthorisationFile, "the file naru-signer restore reads")
+	assert.Contains(t, restore, "--signer-restore-bundle="+config.SignerRestoreBundleFile, "the bundle whose SHA-256 the authorisation must name")
 
 	plain := hostdArgs(daemonsDoc(t))
 	assert.Contains(t, plain, "--signer-node=host-1", "a signer host without a restore")
 	assert.NotContains(t, strings.Join(plain, " "), "--signer-restore")
 
-	none := hostdArgs(strings.Replace(valid, "  services:\n", "  services:\n    - name: naru-hostd\n      binary: /bin/naru-hostd\n      args: [\"--signer-node=true\", \"--signer-restore=/x\"]\n", 1))
+	none := hostdArgs(strings.Replace(valid, "  services:\n", "  services:\n    - name: naru-hostd\n      binary: /bin/naru-hostd\n      args: [\"--signer-node=true\", \"--signer-restore=/x\", \"--signer-restore-bundle=/y\"]\n", 1))
 	assert.NotContains(t, strings.Join(none, " "), "--signer-", "a host without spec.signer: the flags a service entry sets are init's")
 }
 

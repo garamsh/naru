@@ -66,9 +66,13 @@ func seedConfig(userData []byte) (config.NodeConfig, error) {
 	return doc, err
 }
 
-// maintenanceRestoreFile is where init writes the seed's spec.signer.restore authorisation for
-// naru-hostd's maintenance mode to check a reset against.
-const maintenanceRestoreFile = "/run/naru-hostd/maintenance-restore.authorisation"
+// maintenanceRestoreFile and maintenanceBundleFile are where init writes the seed's
+// spec.signer.restore authorisation and bundle for naru-hostd's maintenance mode to check a reset
+// against.
+const (
+	maintenanceRestoreFile = "/run/naru-hostd/maintenance-restore.authorisation"
+	maintenanceBundleFile  = "/run/naru-hostd/maintenance-restore.bundle"
+)
 
 // seedSigner returns the flags that tell naru-hostd's maintenance mode what the seed says of the
 // signer the host runs, and the files they name (ADR 0129): the signer's flags when the seed has
@@ -90,7 +94,10 @@ func seedSigner(userData []byte) ([]string, []config.File) {
 	if s.Restore == nil {
 		return args, nil
 	}
-	return append(args, "--signer-restore="+maintenanceRestoreFile), []config.File{{Path: maintenanceRestoreFile, Mode: "0600", Content: s.Restore.Authorisation}}
+	return append(args, "--signer-restore="+maintenanceRestoreFile, "--signer-restore-bundle="+maintenanceBundleFile), []config.File{
+		{Path: maintenanceRestoreFile, Mode: "0600", Content: s.Restore.Authorisation},
+		{Path: maintenanceBundleFile, Mode: "0600", Content: s.Restore.Bundle},
+	}
 }
 
 // saveAnchor stores the anchor of a configuration that booted, for a boot that has no seed to read
@@ -209,7 +216,7 @@ func maintain(host *watchedHost, services *watchedServices, configs Configs, ref
 	}
 	signerArgs, signerFiles := seedSigner(host.userData)
 	if err := host.WriteFiles(append([]config.File{{Path: maintenanceKeyFile, Mode: "0644", Content: anchor.RevocationPublicKey}}, signerFiles...)); err != nil {
-		log.Error("no maintenance mode: write the revocation key and the seed's restore authorisation", "err", err)
+		log.Error("no maintenance mode: write the revocation key and the seed's restore", "err", err)
 		return
 	}
 	if err := services.Prepare(); err != nil {
