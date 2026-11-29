@@ -282,7 +282,7 @@ func signerRotateHost(fs *pflag.FlagSet) runner {
 		if err != nil {
 			return err
 		}
-		hc, err := hostClientOf(f, *host, *serverName)
+		hc, err := hostClientOf(f, *host, *serverName, *hostID)
 		if err != nil {
 			return err
 		}
@@ -403,8 +403,9 @@ func rotateSignerRoute(fs *pflag.FlagSet, sg signerFlags) (signerFlags, error) {
 }
 
 // hostClientOf is the host API client of rotate-host: the person file f, verified against its
-// authority, at endpoint.
-func hostClientOf(f client.File, endpoint, serverName string) (hostPair, error) {
+// authority, at endpoint, which must present a certificate of hostID. Every host's certificate
+// chains to the same authority, so the chain alone does not tell one host from another.
+func hostClientOf(f client.File, endpoint, serverName, hostID string) (hostPair, error) {
 	addr, err := client.AddressPort(endpoint, wire.HostAPIPort)
 	if err != nil {
 		return hostPair{}, err
@@ -417,7 +418,14 @@ func hostClientOf(f client.File, endpoint, serverName string) (hostPair, error) 
 	if err != nil {
 		return hostPair{}, fmt.Errorf("the person file's certificate and key: %w", err)
 	}
-	conf := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, ServerName: serverName, Certificates: []tls.Certificate{pair}}
+	conf := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, ServerName: serverName, Certificates: []tls.Certificate{pair},
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			leaf := cs.PeerCertificates[0]
+			if leaf.Subject.CommonName == hostID || slices.Contains(leaf.DNSNames, hostID) {
+				return nil
+			}
+			return fmt.Errorf("the host at %s presents the certificate of %q, not of --host-id %s, so nothing is sent to it", addr, leaf.Subject.CommonName, hostID)
+		}}
 	return hostPair{hc: &http.Client{Transport: &http.Transport{TLSClientConfig: conf}, Timeout: callTimeout}, base: "https://" + addr, addr: addr, conf: conf}, nil
 }
 

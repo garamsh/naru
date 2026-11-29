@@ -316,7 +316,9 @@ type fakeHost struct {
 	// the host presenting its old certificate after the PUT.
 	answer string
 	stale  bool
-	// issuer, when set, is the authority that signs the host's certificate in place of the one in ca.
+	// name is the host ID the host's certificate names, h-1 unless set, and issuer the authority
+	// that signs it in place of the one in ca.
+	name   string
 	issuer *tls.Certificate
 
 	mu sync.Mutex
@@ -338,8 +340,8 @@ func (h *fakeHost) trust(certs ...*x509.Certificate) {
 }
 
 // serve makes the host present a certificate of the serial from the next handshake on, as a host
-// that took the pair does. It is a certificate of h-1 signed by issuer, or by the test server's own
-// certificate when issuer is unset.
+// that took the pair does. It is a certificate of name, h-1 unless a test sets another, signed by
+// issuer, or by the test server's own certificate when issuer is unset.
 func (h *fakeHost) serve(t *testing.T, serial *big.Int) {
 	t.Helper()
 	ca := cmp.Or(h.issuer, &h.srv.TLS.Certificates[0])
@@ -347,8 +349,9 @@ func (h *fakeHost) serve(t *testing.T, serial *big.Int) {
 	require.NoError(t, err)
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
+	name := cmp.Or(h.name, "h-1")
 	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
-		SerialNumber: serial, Subject: pkix.Name{CommonName: "h-1"}, DNSNames: []string{"example.com"},
+		SerialNumber: serial, Subject: pkix.Name{CommonName: name}, DNSNames: []string{"example.com"},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}, parent, &key.PublicKey, ca.PrivateKey)
@@ -529,6 +532,18 @@ func rotateOnce(t *testing.T, setup func(h *fakeHost)) ([]string, *fakeSigner, e
 	admin, pass := adminFile(t, identity.RoleOperator, "pw")
 	_, err := run(t, "signer", "rotate-host", "--admin", admin, "--passphrase-file", pass, "--host-id", "h-1", "--host-ca", h.ca, "--host", h.addr, "--host-server-name", "example.com", "--socket", f.socket)
 	return order, f, err
+}
+
+func TestSignerRotateHost_SendsNothingToAHostWhoseCertificateIsAnotherHostsAndRevokesNothing(t *testing.T) {
+	order, f, err := rotateOnce(t, func(h *fakeHost) {
+		h.name = "h-2"
+		h.serve(t, big.NewInt(1))
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `presents the certificate of "h-2", not of --host-id h-1`)
+	assert.NotContains(t, err.Error(), "let it take", "a host of another ID is not a host to give the operator authority")
+	assert.Equal(t, []string{"signer /v1/reissue-host"}, order, "the new key was not sent")
+	assert.NotContains(t, f.got, "/v1/retire-host")
 }
 
 func TestSignerRotateHost_RevokesNothingUntilTheHostItVerifiedReportsAndPresentsTheNewSerial(t *testing.T) {
