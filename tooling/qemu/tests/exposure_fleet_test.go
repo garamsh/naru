@@ -45,12 +45,23 @@ const (
 var lanClientBinary = path.Join(fixture.GuestRoot, "bin/naru-lanclient")
 
 // lanLine is the latest line the Node printed under key, without the key.
-func lanLine(nd *node.Node, key string) string {
-	lines := regexp.MustCompile(`(?m)naru94-`+key+`: (.*)$`).FindAllStringSubmatch(nd.Console(), -1)
+func lanLine(nd *node.Node, key string) string { return latestLine(nd.Console(), key) }
+
+// latestLine is the latest complete line of console under key, without the key. A line QEMU is still
+// writing is left out: read part-way, it names less than the line will (#466).
+func latestLine(console, key string) string {
+	lines := regexp.MustCompile(`naru94-`+regexp.QuoteMeta(key)+`: ([^\r\n]*)\r?\n`).FindAllStringSubmatch(console, -1)
 	if len(lines) == 0 {
 		return ""
 	}
 	return lines[len(lines)-1][1]
+}
+
+func TestLatestLine_LeavesOutALineQEMUIsStillWriting(t *testing.T) {
+	console := "naru94-lan: 10.78.0.80:80=src=10.77.2.1\r\nnaru94-lan-addr: eth0=10.78.0.4/24\r\nnaru94-lan: 10.78.0.80:80=sr"
+	assert.Equal(t, "10.78.0.80:80=src=10.77.2.1", latestLine(console, "lan"), "the line being written is left out")
+	assert.Equal(t, "eth0=10.78.0.4/24", latestLine(console, "lan-addr"), "the control: another key's complete line is read")
+	assert.Empty(t, latestLine("naru94-lan: 10.78.0.80:80=sr", "lan"), "with no complete line there is none")
 }
 
 // answerOf is what the client printed for target, or "" before it printed any.
