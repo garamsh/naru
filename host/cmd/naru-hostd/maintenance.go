@@ -91,9 +91,9 @@ func readChain(path string) ([]*x509.Certificate, error) {
 	return out, nil
 }
 
-// pairAfterReset returns the check a reset of the data disk makes first: it is the check that
-// chooseServing makes of the configuration's pair, the only one that can serve once the clear has
-// deleted the stored pair beside the host's key (serving.pem, on the data disk). It returns
+// pairAfterReset returns the check a reset of scope all makes first: it is the check that
+// chooseServing makes of the configuration's pair, the only one that can serve once the wipe has
+// blanked the stored pair beside the host's key (serving.pem, on the data disk). It returns
 // identity.ErrRevoked when that pair is revoked.
 func pairAfterReset(list *identity.RevocationList, certFile string) func(context.Context) error {
 	return func(ctx context.Context) error { return checkOwnCertificates(ctx, list, certFile) }

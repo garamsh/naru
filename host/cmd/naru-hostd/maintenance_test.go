@@ -287,7 +287,7 @@ func TestHostIdentity_FlagThenEnrolledCertificateThenHostname(t *testing.T) {
 	assert.Equal(t, "flag-id", id)
 }
 
-func TestPairAfterReset_IsTheConfigurationsPairBecauseTheClearDeletesTheStoredOne(t *testing.T) {
+func TestPairAfterReset_IsTheConfigurationsPairBecauseTheWipeDeletesTheStoredOne(t *testing.T) {
 	dir := t.TempDir()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	cfgCrt, cfgKey := pairFiles(t, dir, "config", 0x2a)
@@ -301,8 +301,8 @@ func TestPairAfterReset_IsTheConfigurationsPairBecauseTheClearDeletesTheStoredOn
 	require.Equal(t, storedPath, s.File())
 
 	err = pairAfterReset(list, cfgCrt)(t.Context())
-	assert.ErrorIs(t, err, identity.ErrRevoked, "a data scope is refused: after it the configuration's pair serves")
-	require.NoError(t, os.Remove(storedPath)) // what the clear does
+	assert.ErrorIs(t, err, identity.ErrRevoked, "scope all is refused: after it the configuration's pair serves")
+	require.NoError(t, os.Remove(storedPath)) // what the wipe does
 	_, err = chooseServing(t.Context(), list, log, cfgCrt, cfgKey, storedPath)
 	assert.ErrorIs(t, err, identity.ErrRevoked, "and the host start would refuse it, as the check said")
 

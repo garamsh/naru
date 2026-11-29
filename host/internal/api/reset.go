@@ -46,9 +46,11 @@ type resetMarker struct {
 }
 
 // reset records a reset of the data disk by scope and reboots the host, which carries it out at its
-// next boot (ADR 0082). The confirmation must be the host's ID. A scope that clears the data disk
-// is refused with 409 while the pair the configuration names is revoked, as the host would serve
-// that pair again after the reboot and be unreachable.
+// next boot (ADR 0082). The confirmation must be the host's ID. Scope all is refused with 409 while
+// the pair the configuration names is revoked, as it blanks the stored serving pair with the rest
+// of the disk, so the host would serve the configuration's pair after the reboot and be
+// unreachable. Scope data keeps the stored pair (ADR 0129), so the host serves after it the pair it
+// serves now.
 func (s *Server) reset(w http.ResponseWriter, r *http.Request) {
 	var req hostapi.ResetRequest
 	if !decode(w, r, &req) {
@@ -68,7 +70,7 @@ func (s *Server) reset(w http.ResponseWriter, r *http.Request) {
 		invalid(w, "confirm")
 		return
 	}
-	if req.Scope != hostapi.ResetStore {
+	if req.Scope == hostapi.ResetAll {
 		if msg := s.revokedPair(r.Context()); msg != "" {
 			writeJSON(w, http.StatusConflict, hostapi.ErrorBody{Error: msg, Code: hostapi.CodeRevokedPair})
 			return

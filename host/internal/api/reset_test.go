@@ -130,30 +130,34 @@ func TestReset_ARebootThatFailsRemovesTheMarker(t *testing.T) {
 		"a reset that did not reboot stayed recorded, and the next boot for another reason would carry it out")
 }
 
-func TestReset_AScopeThatClearsTheDiskIsRefusedWhileThePairThatWouldServeIsRevoked(t *testing.T) {
+func TestReset_ScopeAllIsRefusedWhileThePairThatWouldServeIsRevoked(t *testing.T) {
 	var verdict error
 	re := startReset(t, func(context.Context) error { return verdict }, nil)
 	prov := re.as(t, ProvisionerOrganization)
 
-	// The control: while the pair is not revoked every scope is accepted.
+	// The control: while the pair is not revoked scope all is accepted.
 	code, b := re.do(t, prov, "POST", "/v1/reset", hostapi.ResetRequest{Scope: hostapi.ResetAll, Confirm: "host-1"})
 	require.Equal(t, 202, code, string(b))
 	require.NoError(t, os.Remove(re.marker))
+	<-re.rebooted
 
 	verdict = errors.Join(errors.New("the certificate in the configuration's pair is on the revocation list"), identity.ErrRevoked)
-	for _, scope := range []string{hostapi.ResetData, hostapi.ResetAll} {
-		code, b = re.do(t, prov, "POST", "/v1/reset", hostapi.ResetRequest{Scope: scope, Confirm: "host-1"})
-		require.Equal(t, 409, code, scope)
-		var eb hostapi.ErrorBody
-		require.NoError(t, json.Unmarshal(b, &eb))
-		assert.Equal(t, hostapi.CodeRevokedPair, eb.Code, scope)
-	}
+	code, b = re.do(t, prov, "POST", "/v1/reset", hostapi.ResetRequest{Scope: hostapi.ResetAll, Confirm: "host-1"})
+	require.Equal(t, 409, code)
+	var eb hostapi.ErrorBody
+	require.NoError(t, json.Unmarshal(b, &eb))
+	assert.Equal(t, hostapi.CodeRevokedPair, eb.Code)
 	_, err := os.Stat(re.marker)
 	assert.True(t, os.IsNotExist(err), "a refused reset left a marker")
 
-	// The store scope leaves the pair on disk, so it is not refused.
-	code, _ = re.do(t, prov, "POST", "/v1/reset", hostapi.ResetRequest{Scope: hostapi.ResetStore, Confirm: "host-1"})
-	assert.Equal(t, 202, code)
+	// Scopes store and data leave the stored pair on the disk (ADR 0129), so neither is refused.
+	for _, scope := range []string{hostapi.ResetStore, hostapi.ResetData} {
+		code, _ = re.do(t, prov, "POST", "/v1/reset", hostapi.ResetRequest{Scope: scope, Confirm: "host-1"})
+		assert.Equal(t, 202, code, scope)
+		assert.Equal(t, scope, re.markerScope(t))
+		require.NoError(t, os.Remove(re.marker))
+		<-re.rebooted
+	}
 }
 
 func TestMaintenanceHandler_ServesOnlyTheReportAndTheReset(t *testing.T) {

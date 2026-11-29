@@ -83,8 +83,8 @@ type Deps struct {
 	ResetMarker string
 	Reboot      func() error
 	// CheckPair returns identity.ErrRevoked, or another error when it cannot tell, if the pair that
-	// serves once a reset has cleared the data disk is revoked: the pair of the configuration, as
-	// the rotated pair is on the disk the reset clears. Nil means no check is made.
+	// serves once a reset of scope all has blanked the data disk is revoked: the pair of the
+	// configuration, as the stored pair is on the disk it blanks. Nil means no check is made.
 	CheckPair func(context.Context) error
 	// Importer fetches a disk from another host's export. Nil means the host cannot: POST
 	// /v1/disks/import is 501.
