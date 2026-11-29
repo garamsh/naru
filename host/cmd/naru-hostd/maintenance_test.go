@@ -31,7 +31,9 @@ import (
 	"github.com/garamsh/naru/host/internal/enroll"
 	"github.com/garamsh/naru/lib/hostapi"
 	"github.com/garamsh/naru/lib/identity"
+	"github.com/garamsh/naru/lib/init/config"
 	"github.com/garamsh/naru/lib/orchapi"
+	"github.com/garamsh/naru/lib/wire"
 )
 
 // ca is a throwaway authority: orch's host CA.
@@ -305,6 +307,13 @@ func TestPairAfterReset_IsTheConfigurationsPairBecauseTheClearDeletesTheStoredOn
 	assert.ErrorIs(t, err, identity.ErrRevoked, "and the host start would refuse it, as the check said")
 
 	assert.NoError(t, pairAfterReset(listRevoking(t), cfgCrt)(t.Context()), "an unrevoked pair is no refusal")
+}
+
+func TestAResetOfTheDataKeepsEveryFileOfTheHostsIdentity(t *testing.T) {
+	cert := enroll.CertPathFor(config.HostdKeyFile)
+	for _, f := range []string{config.HostdKeyFile, cert, enroll.RetirePathFor(cert), storedServingPath(config.HostdKeyFile)} {
+		assert.Contains(t, wire.DataResetKeeps, f)
+	}
 }
 
 func TestServingPair_UsesTheRuleOfTheHostAPI(t *testing.T) {
