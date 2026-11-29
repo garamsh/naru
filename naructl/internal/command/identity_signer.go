@@ -382,7 +382,8 @@ const servingWait = 30 * time.Second
 
 // rotateSignerRoute is the signer rotate-host reaches. Its --host-ca is the host's authority, which
 // it verifies the host against, so --host-ca reaches the signer through the Node API of --endpoint
-// only when neither --socket nor --config is given.
+// only when neither --socket nor --config is given; --config is read before --host-ca by every
+// signer call.
 func rotateSignerRoute(fs *pflag.FlagSet, sg signerFlags) (signerFlags, error) {
 	set := setFlags(fs)
 	switch {
@@ -392,12 +393,12 @@ func rotateSignerRoute(fs *pflag.FlagSet, sg signerFlags) (signerFlags, error) {
 		if set["endpoint"] || set["server-name"] {
 			return sg, errors.New("--endpoint and --server-name reach a Node's API: give them without --socket")
 		}
+		empty := ""
+		sg.hostCA = &empty
 	case set["config"]:
 	default:
 		return sg, require(fs, "endpoint")
 	}
-	empty := ""
-	sg.hostCA = &empty
 	return sg, nil
 }
 
