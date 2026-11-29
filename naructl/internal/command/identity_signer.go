@@ -378,7 +378,7 @@ func (h hostPair) waitServing(serial string) error {
 }
 
 // servingWait is how long rotate-host waits for the host API to present the new certificate.
-const servingWait = 30 * time.Second
+var servingWait = 30 * time.Second
 
 // rotateSignerRoute is the signer rotate-host reaches. Its --host-ca is the host's authority, which
 // it verifies the host against, so --host-ca reaches the signer through the Node API of --endpoint

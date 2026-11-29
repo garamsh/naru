@@ -1,6 +1,7 @@
 package command_test
 
 import (
+	"cmp"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -16,6 +17,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -24,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/naru/lib/identity"
+	"github.com/garamsh/naru/naructl/internal/command"
 )
 
 // fakeSigner serves one unix socket the way naru-signer does and records what it was asked.
@@ -298,8 +301,8 @@ func TestOperatorRevoke_SendsTheSerialSignedByTheAdmin(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// fakeHost is a host API that takes PUT /v1/identity: it records the pair it was given, and answers
-// the serial of that certificate unless status says otherwise.
+// fakeHost is a host API of h-1 that takes PUT /v1/identity: it records the pair it was given, and
+// answers the serial of that certificate unless status says otherwise.
 type fakeHost struct {
 	srv *httptest.Server
 	// ca is the file of the authority the host's certificate chains to, and addr the host's address.
@@ -309,16 +312,37 @@ type fakeHost struct {
 	order    *[]string
 	// caller is the role of the client certificate the PUT came with.
 	caller identity.Role
+	// answer, when set, is the serial the PUT answers in place of the delivered one's, and stale keeps
+	// the host presenting its old certificate after the PUT.
+	answer string
+	stale  bool
+	// issuer, when set, is the authority that signs the host's certificate in place of the one in ca.
+	issuer *tls.Certificate
 
-	mu        sync.Mutex
+	mu sync.Mutex
+	// clients are the authorities the host verifies its clients' certificates against: the operator
+	// authority unless a test sets others.
+	clients   *x509.CertPool
 	presented *tls.Certificate
 }
 
+// trust makes the host verify its clients against the authorities certs from the next handshake on.
+func (h *fakeHost) trust(certs ...*x509.Certificate) {
+	pool := x509.NewCertPool()
+	for _, c := range certs {
+		pool.AddCert(c)
+	}
+	h.mu.Lock()
+	h.clients = pool
+	h.mu.Unlock()
+}
+
 // serve makes the host present a certificate of the serial from the next handshake on, as a host
-// that took the pair does. The test server's own certificate is the CA that signs it.
+// that took the pair does. It is a certificate of h-1 signed by issuer, or by the test server's own
+// certificate when issuer is unset.
 func (h *fakeHost) serve(t *testing.T, serial *big.Int) {
 	t.Helper()
-	ca := h.srv.TLS.Certificates[0]
+	ca := cmp.Or(h.issuer, &h.srv.TLS.Certificates[0])
 	parent, err := x509.ParseCertificate(ca.Certificate[0])
 	require.NoError(t, err)
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -332,6 +356,23 @@ func (h *fakeHost) serve(t *testing.T, serial *big.Int) {
 	h.mu.Lock()
 	h.presented = &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
 	h.mu.Unlock()
+}
+
+// otherAuthority is a self-signed authority of cn that no test trusts unless it adds it.
+func otherAuthority(t *testing.T, cn string) *tls.Certificate {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: cn},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	require.NoError(t, err)
+	leaf, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+	return &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: leaf}
 }
 
 func startFakeHost(t *testing.T, order *[]string) *fakeHost {
@@ -351,19 +392,20 @@ func startFakeHost(t *testing.T, order *[]string) *fakeHost {
 		b, _ := pem.Decode([]byte(h.got["certificate"]))
 		cert, err := x509.ParseCertificate(b.Bytes)
 		require.NoError(t, err)
-		h.serve(t, cert.SerialNumber)
-		_ = json.NewEncoder(w).Encode(map[string]string{"serial": cert.SerialNumber.Text(16)})
+		if !h.stale {
+			h.serve(t, cert.SerialNumber)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"serial": cmp.Or(h.answer, cert.SerialNumber.Text(16))})
 	}))
-	h.srv.TLS = &tls.Config{ClientAuth: tls.RequestClientCert, GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	h.trust(caOf(t).cert)
+	h.srv.TLS = &tls.Config{GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		if h.presented != nil {
-			return h.presented, nil
-		}
-		return &h.srv.TLS.Certificates[0], nil
+		return &tls.Config{ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: h.clients, Certificates: []tls.Certificate{*h.presented}}, nil
 	}}
 	h.srv.StartTLS()
 	t.Cleanup(h.srv.Close)
+	h.serve(t, big.NewInt(1))
 	h.addr = h.srv.Listener.Addr().String()
 	h.ca = filepath.Join(t.TempDir(), "host-ca.pem")
 	require.NoError(t, os.WriteFile(h.ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: h.srv.Certificate().Raw}), 0o644))
@@ -471,6 +513,60 @@ func TestSignerRotateHost_ReachesTheSignerThroughANodesAPIWithTheHostAuthorityAn
 		})
 	}
 	assert.Empty(t, order, "every refusal came before a request")
+}
+
+// rotateOnce runs rotate-host of h-1 against a fresh signer and h, set up by setup, and returns the
+// calls in order, the signer and the error.
+func rotateOnce(t *testing.T, setup func(h *fakeHost)) ([]string, *fakeSigner, error) {
+	t.Helper()
+	pool := x509.NewCertPool()
+	pool.AddCert(caOf(t).cert)
+	f := startFakeSigner(t, pool)
+	var order []string
+	f.onCall = func(path string) { order = append(order, "signer "+path) }
+	h := startFakeHost(t, &order)
+	setup(h)
+	admin, pass := adminFile(t, identity.RoleOperator, "pw")
+	_, err := run(t, "signer", "rotate-host", "--admin", admin, "--passphrase-file", pass, "--host-id", "h-1", "--host-ca", h.ca, "--host", h.addr, "--host-server-name", "example.com", "--socket", f.socket)
+	return order, f, err
+}
+
+func TestSignerRotateHost_RevokesNothingUntilTheHostItVerifiedReportsAndPresentsTheNewSerial(t *testing.T) {
+	defer command.SetServingWait(2 * time.Second)()
+	for name, c := range map[string]struct {
+		setup func(h *fakeHost)
+		want  string
+		put   bool
+	}{
+		"another serial reported":   {func(h *fakeHost) { h.answer = "abc" }, "the host reports with serial abc", true},
+		"the old pair still served": {func(h *fakeHost) { h.stale = true }, "its API does not present it", true},
+		"a certificate of another authority": {func(h *fakeHost) {
+			h.issuer = otherAuthority(t, "another host authority")
+			h.serve(t, big.NewInt(1))
+		}, "certificate signed by unknown authority", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			order, f, err := rotateOnce(t, c.setup)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), c.want)
+			assert.Equal(t, c.put, slices.Contains(order, "PUT /v1/identity"))
+			assert.NotContains(t, f.got, "/v1/retire-host", "the old serials stay valid")
+		})
+	}
+}
+
+func TestSignerRotateHost_ThroughConfigReachesTheSignerAsTheConfigsNodeAndTheHostAsAdmin(t *testing.T) {
+	signer, node, config := signerThroughNode(t)
+	var order []string
+	h := startFakeHost(t, &order)
+	admin, pass := adminFile(t, identity.RoleOperator, "pw")
+
+	text, err := run(t, "signer", "rotate-host", "--admin", admin, "--passphrase-file", pass, "--host-id", "h-1", "--host-ca", h.ca, "--host", h.addr, "--host-server-name", "example.com", "--config", config)
+	require.NoError(t, err, text)
+	assert.Contains(t, node.requests, "POST /v1/signer/reissue-host", "--config's Node carried the signer calls, not --host-ca's route")
+	assert.Contains(t, node.requests, "POST /v1/signer/retire-host")
+	assert.Equal(t, identity.RoleOperator, signer.who["/v1/retire-host"].Role)
+	assert.Equal(t, identity.RoleOperator, h.caller)
 }
 
 func TestSignerRegisterHost_SendsTheSerialOfTheCertificateAndRefusesAnotherHostsOne(t *testing.T) {
