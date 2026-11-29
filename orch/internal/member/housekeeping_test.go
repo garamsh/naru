@@ -569,10 +569,12 @@ func TestHousekeeper_DisarmsTheNoSpaceAlarmOnceAHistoryThatFilledTheQuotaIsCompa
 	const quota = 8 << 20
 	ms := startThree(t, quota)
 	cl := ms[0].Client()
-	// Each commit frees a few pages beside the history, so the history is written in few commits
-	// for ShouldDefrag alone not to fire: ten values of 100 KiB a transaction, under etcd's request limit.
-	value := strings.Repeat("x", 100<<10)
-	puts := make([]clientv3.Op, 10)
+	// Values of 16 KiB take runs of pages short enough for bbolt to reuse, so few pages are left free
+	// beside the history and ShouldDefrag alone does not fire; and the history holds fewer revisions
+	// than etcd deletes in one compaction batch (1000), whose next batch would begin a write that
+	// counts again. Sixty-four of them a transaction stay under etcd's request limit.
+	value := strings.Repeat("x", 16<<10)
+	puts := make([]clientv3.Op, 64)
 	for i := range puts {
 		puts[i] = clientv3.OpPut(fmt.Sprintf("/churn/%d", i), value)
 	}
