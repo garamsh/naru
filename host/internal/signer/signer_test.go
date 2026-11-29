@@ -532,6 +532,13 @@ func TestRestore_ABundleAndTheRecoveryKeyBringBackTheAuthoritiesTheOldCertificat
 	// the skew refusal below.
 	now := time.Now()
 	authz := e.restoreRequestAt(bundle, "control-1", nonce, now.Add(4*time.Minute), now.Add(time.Hour))
+	// A second bundle of the same authorities, taken after a revocation, which the request does not name.
+	_, err := e.s.Revoke(e.signed(e.rootID, identity.ActionRevoke, identity.RevokeRequest{Serial: identity.SerialOf(ops.cert)}))
+	require.NoError(t, err)
+	status, afterRevocation := e.do(http.MethodGet, "/v1/bundle", nil, "X-Naru-Request",
+		base64.StdEncoding.EncodeToString(e.signed(e.rootID, identity.ActionBundle, struct{}{})))
+	require.Equal(t, http.StatusOK, status, string(afterRevocation))
+	require.NotEqual(t, bundle, afterRevocation, "the setup: the revocation changed the bundle")
 
 	e.srv.Close()
 	require.NoError(t, os.RemoveAll(e.dir))
@@ -552,6 +559,9 @@ func TestRestore_ABundleAndTheRecoveryKeyBringBackTheAuthoritiesTheOldCertificat
 	other := append([]byte{}, bundle...)
 	other[len(other)-1] ^= 1
 	refused("a bundle that was changed does not open", func(b *signer.RestoreOptions) { b.Bundle = other })
+	refused("a bundle that opens, of the same authorities, but is not the one the request names restores nothing", func(b *signer.RestoreOptions) {
+		b.Bundle = afterRevocation
+	})
 	refused("a request for another host restores nothing here", func(b *signer.RestoreOptions) { b.HostID = "control-2" })
 	refused("a request that lives longer than a day is refused", func(b *signer.RestoreOptions) {
 		b.Authorisation = e.restoreRequest(bundle, "control-1", freshNonce(t), identity.MaxRestoreTTL+time.Minute)
@@ -584,7 +594,7 @@ func TestRestore_ABundleAndTheRecoveryKeyBringBackTheAuthoritiesTheOldCertificat
 
 	restored := e.authorities()
 	assert.Equal(t, oldAuth, restored)
-	_, err := old.Verify(x509.VerifyOptions{Roots: poolOf(t, restored.Host), KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}})
+	_, err = old.Verify(x509.VerifyOptions{Roots: poolOf(t, restored.Host), KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}})
 	require.NoError(t, err, "the certificate issued before the loss verifies against the restored authority")
 
 	fresh2 := e.hostCert("host-2")
