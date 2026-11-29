@@ -1,4 +1,4 @@
-# ADR 0129: the housekeeper defragments an armed member over half its quota whatever it counts in use, and judges an armed member's live data only from a defragmentation's count, superseding ADR 0088 and 0104 in part
+# ADR 0130: the housekeeper defragments an armed member over half its quota whatever it counts in use, and judges an armed member's live data only from a defragmentation's count, superseding ADR 0088 and 0104 in part
 
 > Status: accepted
 > Date: 2026-11-29
