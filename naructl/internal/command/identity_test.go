@@ -319,7 +319,10 @@ func TestSignerRestore_SignsOfflineRootsRequestForTheBundlesDigestTheHostAndTheT
 	require.NoError(t, json.Unmarshal(body, &next))
 	assert.NotEqual(t, named.Nonce, next.Nonce, "each request carries its own nonce")
 
-	for _, ttl := range []string{"25h", "0s"} {
+	capped := filepath.Join(dir, "capped")
+	_, err = run(t, "signer", "restore", "--admin", admin, "--passphrase-file", pass, "--bundle", bundle, "--host-id", "control-1", "--ttl", "23h", "--out", capped)
+	require.NoError(t, err, "the control: a request valid for 23h is signed")
+	for _, ttl := range []string{"23h1m", "24h", "0s"} {
 		_, err = run(t, "signer", "restore", "--admin", admin, "--passphrase-file", pass, "--bundle", bundle, "--host-id", "control-1", "--ttl", ttl, "--out", again)
 		assert.ErrorContains(t, err, "--ttl", "a request valid for %s is refused here", ttl)
 	}

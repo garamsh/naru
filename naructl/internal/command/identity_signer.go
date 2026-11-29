@@ -155,19 +155,23 @@ func signerBundle(fs *pflag.FlagSet) runner {
 	}
 }
 
+// maxRestoreRequestTTL is the longest --ttl of signer restore: an hour under identity.MaxRestoreTTL,
+// which the signer counts from the request's notBefore.
+const maxRestoreRequestTTL = identity.MaxRestoreTTL - time.Hour
+
 func signerRestore(fs *pflag.FlagSet) runner {
 	admin := fs.String("admin", "", "root's encrypted person file")
 	pass := fs.String("passphrase-file", "", "file holding the person file's passphrase")
 	bundleFile := fs.String("bundle", "", "the sealed bundle signer bundle wrote")
 	hostID := fs.String("host-id", "", "the host ID, metadata.name, of the Node whose signer restores itself")
-	ttl := fs.Duration("ttl", time.Hour, "how long the request is valid, at most 24h; the signer refuses one that has longer left")
+	ttl := fs.Duration("ttl", time.Hour, "how long the request is valid, at most 23h; the signer refuses one that lives longer than a day from when it was signed")
 	out := fs.String("out", "", "the file the signed restore request is written to, for gen node --signer-restore-authorisation")
 	return func(args []string, stdout, stderr io.Writer) error {
 		if err := require(fs, "admin", "passphrase-file", "bundle", "host-id", "out"); err != nil {
 			return err
 		}
-		if *ttl <= 0 || *ttl > identity.MaxRestoreTTL {
-			return fmt.Errorf("--ttl must be more than 0 and at most %s, got %s", identity.MaxRestoreTTL, *ttl)
+		if *ttl <= 0 || *ttl > maxRestoreRequestTTL {
+			return fmt.Errorf("--ttl must be more than 0 and at most %s, got %s", maxRestoreRequestTTL, *ttl)
 		}
 		bundle, err := os.ReadFile(*bundleFile)
 		if err != nil {
