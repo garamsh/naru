@@ -479,6 +479,31 @@ func TestHousekeeper_ANotYetStartedMemberInsideItsWindowDoesNotBlockRemovalOfADe
 	assert.Equal(t, []uint64{3}, cl.removed, "the unstarted member is inside its own window, so it is not a second member out")
 }
 
+func TestHousekeeper_DefragmentsAnArmedMemberWhoseDataIsOverTheLineOnceInTheCooldownNotAtEveryPass(t *testing.T) {
+	const quota = 512 << 20
+	line := int64(quota / member.DisarmShare)
+	cl := fakeMembers(3)
+	cl.dbSize, cl.inUse = line+10<<20, line+5<<20
+	cl.alarms = []*etcdserverpb.AlarmMember{{MemberID: 1, Alarm: etcdserverpb.AlarmType_NOSPACE}}
+	now := time.Now()
+	h := &member.Housekeeper{Client: cl, Quota: quota, Now: func() time.Time { return now }, Log: slog.New(slog.DiscardHandler)}
+
+	require.NoError(t, h.Pass(t.Context()))
+	now = now.Add(time.Minute)
+	require.NoError(t, h.Pass(t.Context()))
+	now = now.Add(time.Minute)
+	require.NoError(t, h.Pass(t.Context()))
+	assert.Len(t, cl.defragged, 1, "its data is over the line, so the alarm stays armed and a second defragmentation frees nothing")
+
+	now = now.Add(31 * time.Minute)
+	require.NoError(t, h.Pass(t.Context()))
+	assert.Len(t, cl.defragged, 2, "after the cooldown it is tried again, for a compaction may have freed pages since")
+
+	h.Forget()
+	require.NoError(t, h.Pass(t.Context()))
+	assert.Len(t, cl.defragged, 3, "a new term starts its own count")
+}
+
 func TestHousekeeper_DefragmentsAnArmedMemberOverTheLineWhateverItCountsInUse(t *testing.T) {
 	const quota = 512 << 20
 	line := int64(quota / member.DisarmShare)

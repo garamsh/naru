@@ -47,6 +47,10 @@ const (
 	probeTimeout = 10 * time.Second
 	// defragTimeout bounds one defragmentation, which blocks its member.
 	defragTimeout = 5 * time.Minute
+	// armedDefragCooldown is how long a member whose alarm is armed is left alone after the
+	// defragmentation that alarm called for. Its live data may really be over the line, which no
+	// defragmentation frees, and each one blocks the member (ADR 0131).
+	armedDefragCooldown = 30 * time.Minute
 )
 
 // MinDisk is the smallest data disk a member runs on: the one at which the share is MinQuota. A
@@ -145,6 +149,8 @@ type Housekeeper struct {
 	since, unstartedSince map[uint64]time.Time
 	// reported is the members Report has been called for, by ID.
 	reported map[uint64]bool
+	// armedDefragged is when each member was last defragmented for its armed alarm alone, by ID.
+	armedDefragged map[uint64]time.Time
 }
 
 type probe struct {
@@ -236,7 +242,9 @@ func (h *Housekeeper) Pass(ctx context.Context) error {
 
 // Forget drops what the housekeeper has seen of the members, for a member that no longer leads: a
 // later term starts its own count of how long a member has been out, and reports again.
-func (h *Housekeeper) Forget() { h.since, h.unstartedSince, h.reported = nil, nil, nil }
+func (h *Housekeeper) Forget() {
+	h.since, h.unstartedSince, h.reported, h.armedDefragged = nil, nil, nil, nil
+}
 
 // note remembers when each unreachable member, and each member that was added and has not started,
 // first was so, and forgets those that are neither.
@@ -276,12 +284,23 @@ func (h *Housekeeper) note(all, down, unstarted []*etcdserverpb.Member) {
 // defrag defragments a member whose database ShouldDefrag, or whose no-space alarm is armed and
 // whose database is over the line for disarming it, whatever it counts in use: the count is as of
 // the last write, before a compaction freed the pages, and freeing them is what lets the alarm be
-// cleared. It returns the member's status after a defragmentation, which counts them again, and nil
+// cleared. A member it did that for is not defragmented so again for armedDefragCooldown: if its
+// data is over the line the alarm stays armed, and the next pass would block the member again for
+// nothing. It returns the member's status after a defragmentation, which counts them again, and nil
 // when it ran none.
 func (h *Housekeeper) defrag(ctx context.Context, p probe, armed bool) (*clientv3.StatusResponse, error) {
 	frees := armed && p.status.DbSize >= h.Quota/DisarmShare
-	if !frees && !ShouldDefrag(h.Quota, p.status.DbSize, p.status.DbSizeInUse) {
-		return nil, nil
+	if !ShouldDefrag(h.Quota, p.status.DbSize, p.status.DbSizeInUse) {
+		if !frees {
+			return nil, nil
+		}
+		if last, ok := h.armedDefragged[p.member.ID]; ok && h.Now().Sub(last) < armedDefragCooldown {
+			return nil, nil
+		}
+		if h.armedDefragged == nil {
+			h.armedDefragged = map[uint64]time.Time{}
+		}
+		h.armedDefragged[p.member.ID] = h.Now()
 	}
 	dctx, cancel := context.WithTimeout(ctx, defragTimeout)
 	defer cancel()

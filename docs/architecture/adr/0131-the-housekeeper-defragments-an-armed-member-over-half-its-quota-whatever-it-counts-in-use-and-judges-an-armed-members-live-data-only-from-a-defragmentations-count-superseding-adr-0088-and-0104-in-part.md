@@ -18,18 +18,22 @@ Drafted for garamsh/naru#466. It supersedes, in [ADR 0088](./0088-orch-compacts-
 
 1. **A member whose no-space alarm is armed and whose database is at least half the quota is defragmented**, whatever its status counts in use, one member at a time and only while every member answers, as ADR 0088 item 4 says of a defragmentation. The alarm is then disarmed by the database's size, read again, as item 4 says.
 2. **The live data of an armed member is judged only from the status read after a defragmentation in the same pass**, which counts it again. A pass that defragments no armed member, as while a member is out, logs and reports nothing about it. A member whose alarm is not armed is judged from its status as before: its writes keep the count current.
-3. **`ShouldDefrag`, ADR 0104 item 1, stands**, for a member whose alarm is not armed, and so does the rest of ADR 0088 item 4.
+3. **A member is defragmented for its armed alarm alone at most once in 30 minutes** (`armedDefragCooldown`), counted by the leader in its term. A defragmentation `ShouldDefrag` calls for is not held back. A member whose live data is really over half the quota stays armed after it, and a second one frees nothing.
+4. **`ShouldDefrag`, ADR 0104 item 1, stands**, for a member whose alarm is not armed, and so does the rest of ADR 0088 item 4.
 
 ## Options considered
 
 - **Write to the cluster to have etcd count again.** The alarm refuses the write that would.
 - **Judge the free pages from the database size alone.** It cannot tell a history the compaction freed from live data, which only a recount does; a defragmentation is that recount and the one thing that frees the pages.
+- **Defragment again only once the database has grown.** An armed member takes no write, so it never grows, and a compaction that frees pages after the defragmentation would then wait for ever; a clock retries it.
+- **Defragment at every pass, as the first draft did.** A member whose data is over the line is rewritten and blocked, each pass, for as long as the alarm is armed.
 - **Wait for the periodic compaction's next commit.** No commit follows while the alarm is armed, which is the case to be cleared.
 
 ## Consequences
 
 - A cluster whose history filled the quota is defragmented and takes writes again in the first pass after the compaction, as one whose count was current.
-- A member whose live data is truly over half the quota is defragmented in every pass while its alarm is armed, a pause of the member in a cluster that is read-only already, and the error and report come from the count the defragmentation made, so they no longer tell the operator to raise a quota on a count from before the compaction.
+- A member whose live data is truly over half the quota is defragmented once in 30 minutes while its alarm is armed, not in every pass. A defragmentation rewrites the whole database and blocks that member's reads and writes for as long as it takes, up to `defragTimeout` (5 minutes), so reads through the member pause too, though the cluster is read-only; that pause is repeated every 30 minutes, until the operator raises the quota. Its error log, and its report, come from the count a defragmentation made, so in the passes between they say nothing: the report is made once per term anyway.
+- A compaction that frees pages within 30 minutes of a defragmentation that freed nothing is defragmented, and the alarm disarmed, at the next pass after the 30 minutes.
 - `TestHousekeeper_DisarmsTheNoSpaceAlarmOnceAHistoryThatFilledTheQuotaIsCompactedWithNoFurtherWrite` holds the in-process repro, and the fleet test of the alarm being disarmed asserts it on the product.
 
 ## Signs the decision was wrong
