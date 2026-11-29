@@ -569,11 +569,16 @@ func TestHousekeeper_DisarmsTheNoSpaceAlarmOnceAHistoryThatFilledTheQuotaIsCompa
 	const quota = 8 << 20
 	ms := startThree(t, quota)
 	cl := ms[0].Client()
-	// Small values leave few free pages beside the history, so ShouldDefrag alone does not fire.
+	// Each commit frees a few pages beside the history, so the history is written in few commits
+	// for ShouldDefrag alone not to fire: ten values of 100 KiB a transaction, under etcd's request limit.
 	value := strings.Repeat("x", 100<<10)
+	puts := make([]clientv3.Op, 10)
+	for i := range puts {
+		puts[i] = clientv3.OpPut(fmt.Sprintf("/churn/%d", i), value)
+	}
 	var rev int64
 	for {
-		resp, err := cl.Put(t.Context(), "/churn", value)
+		resp, err := cl.Txn(t.Context()).Then(puts...).Commit()
 		if errors.Is(err, rpctypes.ErrNoSpace) {
 			break
 		}
