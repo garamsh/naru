@@ -121,11 +121,15 @@ func TestFleet_AClientOnTheLANReachesAMicroVMThroughALeasedAddressAndNotOnceTheL
 		}})
 	f.startOrch()
 	f.enrollAndAdmit("eu-1", "disk=ssd")
+	// Node 1 is the control Node, 2 and 3 are the hosts that run the microVMs, and 4 is the client
+	// outside the network: a third host that runs no microVM and holds no lease. The control Node
+	// was the client, and is stopped below, so the client is a Node that stays up.
 	h1, h2, outside := 2, 3, 4
 	f.must(f.orch("network", "apply", "-f", f.networkFile(netA, prefixA)), "network apply "+netA)
 	vm1, vm2 := f.netVMOn(h1, "a1", netA), f.netVMOn(h2, "a2", netA)
 	// The leases below are the test's own, which no exposure of orch's holds, so orch's reconciler
-	// would delete them; the control Node is stopped, and the hosts keep their network without it.
+	// would delete them; node 1, the only Node that runs it, is stopped, and the hosts keep their
+	// network without it.
 	f.node(1).Stop()
 
 	ctx := context.Background()
