@@ -56,10 +56,13 @@ type RestoreOptions struct {
 
 // Restore fills a blank directory from a sealed bundle. The recovery key opens the bundle, and
 // root, whose certificate the bundle's own authorities must vouch for, authorises it for this
-// bundle and this host, for at most identity.MaxRestoreTTL from the request's NotBefore, once: the
-// restored revocation list spends the request's nonce until it expires, and orch's sync carries the
-// list to every other signer. The restored authorities are the ones the host certificates already
-// issued chain to. A request that fails a check restores nothing.
+// bundle and this host, for at most identity.MaxRestoreTTL from the request's NotBefore. It
+// restores once per blank directory: the same request and bundle restore another blank signer of
+// that host ID until the request expires, so the operator removes spec.signer.restore once the
+// signer is restored (ADR 0127). The restored revocation list records the request's nonce until
+// its expiry, for the signer's peers through orch's sync; that record is not a replay guard. The
+// restored authorities are the ones the host certificates already issued chain to. A request that
+// fails a check restores nothing.
 func (s *Signer) Restore(opts RestoreOptions) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -88,7 +91,8 @@ func (s *Signer) Restore(opts RestoreOptions) error {
 // authorisation is root's under the bundle's own authorities, names this bundle and this host,
 // was signed no more than identity.MaxRestoreSkew ahead of now, lives at most
 // identity.MaxRestoreTTL from its NotBefore, and carries a nonce the bundle's list has not
-// spent. It returns the request and its expiry.
+// recorded. A bundle the request names predates the request, so its list holds the nonce only
+// when root signed the nonce twice. It returns the request and its expiry.
 func (s *Signer) openBundleFor(opts RestoreOptions, now time.Time) (*authorities, identity.RestoreRequest, time.Time, error) {
 	var req identity.RestoreRequest
 	fail := func(err error) (*authorities, identity.RestoreRequest, time.Time, error) {
@@ -144,7 +148,7 @@ func (s *Signer) openBundleFor(opts RestoreOptions, now time.Time) (*authorities
 		return fail(fmt.Errorf("%w: the nonce is not %d to %d characters", ErrBadRequest, minNonceLen, maxNonceLen))
 	}
 	if a.crl.Used(req.Nonce, now) {
-		return fail(fmt.Errorf("%w: the request's nonce is spent: it restored a signer already", ErrForbidden))
+		return fail(fmt.Errorf("%w: the bundle's revocation list already records the request's nonce", ErrForbidden))
 	}
 	return a, req, expiresAt, nil
 }

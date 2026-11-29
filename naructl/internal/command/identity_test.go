@@ -280,7 +280,7 @@ func TestSignerBundle_AsksOnAGETWithRootsRequestInTheHeaderAndWritesTheBundle(t 
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 }
 
-func TestSignerRestore_SignsOfflineRootsOnceOnlyRequestForTheBundlesDigestAndTheHost(t *testing.T) {
+func TestSignerRestore_SignsOfflineRootsRequestForTheBundlesDigestTheHostAndTheTimeItWasSigned(t *testing.T) {
 	admin, pass := adminFile(t, identity.RoleRoot, "pw")
 	dir := t.TempDir()
 	bundle, out := filepath.Join(dir, "bundle"), filepath.Join(dir, "restore.authorisation")

@@ -602,18 +602,27 @@ func TestRestore_ABundleAndTheRecoveryKeyBringBackTheAuthoritiesTheOldCertificat
 	require.NoError(t, err, "and a new one issues")
 	assert.True(t, openAt(t, fresh).Initialised(), "the directory holds the authorities, so a restart finds them")
 
-	// The restore spent the nonce in the list orch's sync carries: a bundle taken after it does not
-	// restore again under the same request.
+	// The restored list records the request's nonce for the signer's peers, through orch's sync.
 	status, signed := e.do(http.MethodGet, "/v1/crl", nil)
 	require.Equal(t, http.StatusOK, status)
 	crl, err := identity.VerifyCRL(restored.RevocationKey, signed)
 	require.NoError(t, err)
-	assert.True(t, crl.Used(nonce, time.Now()), "the restored list holds the request's nonce")
+	assert.True(t, crl.Used(nonce, time.Now()), "the restored list records the request's nonce")
+
+	// The record is no replay guard: the request names a bundle taken before it, whose list cannot hold
+	// its nonce, so the same request and bundle restore another blank signer of that host until the
+	// request expires (ADR 0127). The bound is the request's life and the removal of
+	// spec.signer.restore once the signer is restored.
+	replayed := openAt(t, privateDir(t, t.TempDir()))
+	require.NoError(t, replayed.Restore(body), "the same pair restores a second blank directory")
+	assert.True(t, replayed.Initialised())
+
+	// What the record does refuse: root signing the same nonce again for a bundle taken after the restore.
 	later, err := s.Bundle(e.signed(e.rootID, identity.ActionBundle, struct{}{}))
 	require.NoError(t, err)
 	again := openAt(t, privateDir(t, t.TempDir()))
 	err = again.Restore(signer.RestoreOptions{HostID: "control-1", Bundle: later, Authorisation: e.restoreRequest(later, "control-1", nonce, time.Hour), RecoveryKey: e.recoveryFile, PassphraseFile: e.passFile})
-	assert.ErrorIs(t, err, signer.ErrForbidden, "a spent nonce restores nothing")
+	assert.ErrorIs(t, err, signer.ErrForbidden, "a nonce the bundle's list records restores nothing")
 	assert.False(t, again.Initialised())
 }
 

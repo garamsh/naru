@@ -24,9 +24,10 @@ no person file: the certificates are public.
 
 authorise-replica signs root's authorisation for the signer of a host to receive the authorities: pass the
 file to naru-signer join. bundle writes the authorities sealed to the recovery key. restore signs on this
-machine root's once-only request, for --ttl and at most 24h, that the signer of --host-id restores itself
+machine root's request, for --ttl and at most 24h, that the signer of --host-id restores itself
 from that bundle at its start: pass the file to gen node --signer-restore-authorisation, beside the
-bundle and the paths on the Node of the recovery key and its passphrase file. Those three are root's. reissue-root is the recovery key's, for an operator who lost root's person file:
+bundle and the paths on the Node of the recovery key and its passphrase file. It restores any blank
+signer of that host until it expires, so remove spec.signer.restore once the signer is restored. Those three are root's. reissue-root is the recovery key's, for an operator who lost root's person file:
 it signs on this machine a once-only request for a new root certificate for the request --csr names,
 and the signer revokes the old root. Its --recovery-key and --passphrase-file are local files.
 

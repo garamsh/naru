@@ -187,7 +187,7 @@ func signerRestore(fs *pflag.FlagSet) runner {
 		if err := os.WriteFile(*out, signed, 0o600); err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintf(stdout, "naructl: wrote root's restore request for %s on %s to %s; it expires in %s and restores once\n", *bundleFile, *hostID, *out, *ttl)
+		_, _ = fmt.Fprintf(stdout, "naructl: wrote root's restore request for %s on %s to %s; it restores a blank signer of that host until it expires in %s, so remove spec.signer.restore once the signer is restored\n", *bundleFile, *hostID, *out, *ttl)
 		return nil
 	}
 }
