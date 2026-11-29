@@ -103,16 +103,19 @@ func withLANInterface(_ node.Config, file string) error {
 
 func TestFleet_AClientOnTheLANReachesAMicroVMThroughALeasedAddressAndNotOnceTheLeaseEnds(t *testing.T) {
 	targets := []string{forwardAddr + ":80", proxyAddr + ":443", forwardAddr + ":81"}
-	f := newFleet(t, fleetOpts{harnessHosts: true, controls: 1, hosts: 2, vmMiB: 1024, capture: true, userData: withLANInterface,
+	f := newFleet(t, fleetOpts{harnessHosts: true, controls: 1, hosts: 3, vmMiB: 1024, capture: true, userData: withLANInterface,
 		services: []node.ExtraService{
 			{Name: "naru94-nftprobe", Binary: nftProbe, Env: map[string]string{"PATH": "/bin"}},
 			{Name: "naru94-lanclient", Binary: lanClientBinary, Args: targets, Env: map[string]string{"PATH": "/bin"}},
 		}})
 	f.startOrch()
 	f.enrollAndAdmit("eu-1", "disk=ssd")
-	h1, h2 := 2, 3
+	h1, h2, outside := 2, 3, 4
 	f.must(f.orch("network", "apply", "-f", f.networkFile(netA, prefixA)), "network apply "+netA)
 	vm1, vm2 := f.netVMOn(h1, "a1", netA), f.netVMOn(h2, "a2", netA)
+	// The leases below are the test's own, which no exposure of orch's holds, so orch's reconciler
+	// would delete them; the control Node is stopped, and the hosts keep their network without it.
+	f.node(1).Stop()
 
 	ctx := context.Background()
 	prov := func(i int) *hostapi.Client {
@@ -129,7 +132,7 @@ func TestFleet_AClientOnTheLANReachesAMicroVMThroughALeasedAddressAndNotOnceTheL
 		return hostapi.ExposureRequest{Network: netA, Backends: []string{vm.ip}, LeaseSeconds: 15, ProxyProtocol: "v2",
 			Ports: []hostapi.ExposurePort{{Port: 443, Protocol: wire.ProtocolTCP, BackendPort: proxyBackend}}}
 	}
-	client := f.node(lanClient)
+	client := f.node(outside)
 	answer := func(target string) func() string { return func() string { return answerOf(client, target) } }
 	reaches := func(target, prefix string) bool { return strings.HasPrefix(answerOf(client, target), prefix) }
 	host1 := f.node(h1)
@@ -145,7 +148,7 @@ func TestFleet_AClientOnTheLANReachesAMicroVMThroughALeasedAddressAndNotOnceTheL
 	// the PROXY header carries.
 	eventually(t, "the client reaches the forwarded port", func() bool { return reaches(forwardAddr+":80", "src=10.") })
 	eventually(t, "the client reaches the proxied port and the microVM names the client", func() bool {
-		return reaches(proxyAddr+":443", "proxy-src="+nodeIP(lanClient)+":")
+		return reaches(proxyAddr+":443", "proxy-src="+nodeIP(outside)+":")
 	})
 	assert.Equal(t, "fail", answerOf(client, forwardAddr+":81"), "the control: a port the lease does not name is not forwarded")
 
@@ -273,7 +276,8 @@ func TestFleet_TheOperatorsExposureGetsALANAddressThatMovesWithItsHostAndIsFreed
 	require.NotZero(t, holderNode, "the announcing host is one of the two")
 	otherNode := h1 + h2 - holderNode
 	eventually(t, "the client outside the network reaches a microVM through the address", reaches)
-	assert.True(t, holds(holderNode), "the announcing host holds the address on its LAN interface")
+	// The probe prints the addresses every few seconds, so its line can lag the client's answer.
+	eventually(t, "the announcing host holds the address on its LAN interface", func() bool { return holds(holderNode) })
 	assert.False(t, holds(otherNode), "the other host does not: one host answers an address at a time")
 
 	wild := spec
