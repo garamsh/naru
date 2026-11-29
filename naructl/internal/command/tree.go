@@ -32,9 +32,10 @@ it signs on this machine a once-only request for a new root certificate for the 
 and the signer revokes the old root. Its --recovery-key and --passphrase-file are local files.
 
 rotate-host makes a new key for --host-id, has the signer issue a host certificate for it, installs the pair on
-the host through its API (--host-client, a provisioner's client file) and, once the host reports to orch with it,
+the host at --host through its API as --admin, verified against --host-ca, and, once the host reports to orch with it,
 has the signer revoke every older serial it holds for the host. A failure before that leaves the old pair valid
-and in use; the new key is sent to the host and written nowhere else. register-host records the serial of the certificate --cert, one gen node wrote offline, for a host
+and in use; the new key is sent to the host and written nowhere else. Its --host-ca is also the host's authority, so it
+reaches the signer through the Node API of --endpoint unless --socket or --config is given. register-host records the serial of the certificate --cert, one another authority issued, such as a pair an earlier gen node wrote offline, for a host
 the signer did not admit, so that rotate-host can revoke it. lookup-host lists every serial the signer holds for --host-id and whether each is
 revoked, and revoke-host revokes all of them in one signed list, for a host that is lost; a host the signer holds no serial for is refused, and
 register-host is what records one. revoke-orch revokes every serial a signer holds for the orch member --name,
