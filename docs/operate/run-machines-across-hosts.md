@@ -16,11 +16,13 @@ Values in angle brackets are yours. Every `naructl` command that talks to orch t
 
 A site runs at least two. A proxy host both runs `naru-proxy` and holds the operator's grant ([ADR 0119](../architecture/adr/0119-the-proxy-role-is-the-operators-grant-and-orch-tells-every-host-the-proxy-peers-and-the-mesh-pool-with-its-peers-superseding-adr-0112-items-5-6-and-7-in-part.md)). The grant gives the host every alias's private key, so give it only to hosts you trust with them.
 
-1. Read the host's `naru-hostd` arguments with `naructl get config <host flags>`, where `<host flags>` are `--identity <person file> --passphrase-file <passphrase file> --host-ca <host authority> --endpoint <host address> --server-name <host ID>` ([upgrade-a-host.md](./upgrade-a-host.md)).
-2. Write `patch.yaml`. `certificate` is the zone's wildcard certificate (`*.<zone>`) followed by its chain, and the file is its key. The host announces exposed addresses on its LAN interface only with `--lan-interface`, which no configuration section holds: it is an argument of `naru-hostd`, and a patch replaces the whole list, so repeat every argument the host has now.
+1. Write `patch.yaml`. `certificate` is the zone's wildcard certificate (`*.<zone>`) followed by its chain, and the file is its key. `lanInterface` is the interface the host announces exposed LAN addresses on; the host holds none without it, and it needs `spec.host.network.managementPrefix` (`docs/architecture/config.md`).
 
    ```yaml
    spec:
+     host:
+       network:
+         lanInterface: <interface>
      proxy:
        certificate: |
          <the certificate and its chain, PEM>
@@ -30,16 +32,11 @@ A site runs at least two. A proxy host both runs `naru-proxy` and holds the oper
          owner: {uid: 6003, gid: 6003}
          content: |
            <the key, PEM>
-     services:
-       - name: naru-hostd
-         args:
-           - <each argument the host has now>
-           - --lan-interface=<interface>
    ```
 
    `patch.yaml` holds the zone's key: keep it private and delete it after the apply. The proxy listens on `0.0.0.0:443` unless `spec.proxy.listen` says otherwise (`docs/architecture/config.md`).
-3. Apply it and reboot: `naructl apply -f patch.yaml --mode reboot <host flags>`.
-4. Grant the role: `naructl host grant-proxy <host ID>` prints `naructl: host <host ID> holds the proxy role`. `naructl host revoke-proxy <host ID>` takes it back.
+2. Apply it and reboot: `naructl apply -f patch.yaml --mode reboot <host flags>`, where `<host flags>` are `--identity <person file> --passphrase-file <passphrase file> --host-ca <host authority> --endpoint <host address> --server-name <host ID>` ([upgrade-a-host.md](./upgrade-a-host.md)).
+3. Grant the role: `naructl host grant-proxy <host ID>` prints `naructl: host <host ID> holds the proxy role`. `naructl host revoke-proxy <host ID>` takes it back.
 
 ## 3. The names' way in from the LAN
 
