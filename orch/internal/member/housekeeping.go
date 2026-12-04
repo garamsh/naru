@@ -286,26 +286,29 @@ func (h *Housekeeper) note(all, down, unstarted []*etcdserverpb.Member) {
 // the last write, before a compaction freed the pages, and freeing them is what lets the alarm be
 // cleared. A member it did that for is not defragmented so again for armedDefragCooldown: if its
 // data is over the line the alarm stays armed, and the next pass would block the member again for
-// nothing. It returns the member's status after a defragmentation, which counts them again, and nil
+// nothing. A defragmentation that fails starts no cooldown. It returns the member's status after a defragmentation, which counts them again, and nil
 // when it ran none.
 func (h *Housekeeper) defrag(ctx context.Context, p probe, armed bool) (*clientv3.StatusResponse, error) {
 	frees := armed && p.status.DbSize >= h.Quota/DisarmShare
-	if !ShouldDefrag(h.Quota, p.status.DbSize, p.status.DbSizeInUse) {
+	forAlarm := !ShouldDefrag(h.Quota, p.status.DbSize, p.status.DbSizeInUse)
+	if forAlarm {
 		if !frees {
 			return nil, nil
 		}
 		if last, ok := h.armedDefragged[p.member.ID]; ok && h.Now().Sub(last) < armedDefragCooldown {
 			return nil, nil
 		}
-		if h.armedDefragged == nil {
-			h.armedDefragged = map[uint64]time.Time{}
-		}
-		h.armedDefragged[p.member.ID] = h.Now()
 	}
 	dctx, cancel := context.WithTimeout(ctx, defragTimeout)
 	defer cancel()
 	if _, err := h.Client.Defragment(dctx, p.member.ClientURLs[0]); err != nil {
 		return nil, fmt.Errorf("defragment %s: %w", p.member.Name, err)
+	}
+	if forAlarm {
+		if h.armedDefragged == nil {
+			h.armedDefragged = map[uint64]time.Time{}
+		}
+		h.armedDefragged[p.member.ID] = h.Now()
 	}
 	h.Log.Info("defragmented a member", "member", p.member.Name, "dbBytes", p.status.DbSize, "inUseBytes", p.status.DbSizeInUse)
 	pctx, cancel := context.WithTimeout(ctx, probeTimeout)

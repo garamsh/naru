@@ -18,7 +18,7 @@ Drafted for garamsh/naru#466. It supersedes, in [ADR 0088](./0088-orch-compacts-
 
 1. **A member whose no-space alarm is armed and whose database is at least half the quota is defragmented**, whatever its status counts in use, one member at a time and only while every member answers, as ADR 0088 item 4 says of a defragmentation. The alarm is then disarmed by the database's size, read again, as item 4 says.
 2. **The live data of an armed member is judged only from the status read after a defragmentation in the same pass**, which counts it again. A pass that defragments no armed member, as while a member is out, logs and reports nothing about it. A member whose alarm is not armed is judged from its status as before: its writes keep the count current.
-3. **A member is defragmented for its armed alarm alone at most once in 30 minutes** (`armedDefragCooldown`), counted by the leader in its term. A defragmentation `ShouldDefrag` calls for is not held back. A member whose live data is really over half the quota stays armed after it, and a second one frees nothing.
+3. **A member is defragmented for its armed alarm alone at most once in 30 minutes** (`armedDefragCooldown`), counted by the leader in its term from a defragmentation that succeeds; a failed one is retried at the next pass. A defragmentation `ShouldDefrag` calls for is not held back. A member whose live data is really over half the quota stays armed after it, and a second one frees nothing.
 4. **`ShouldDefrag`, ADR 0104 item 1, stands**, for a member whose alarm is not armed, and so does the rest of ADR 0088 item 4.
 
 ## Options considered

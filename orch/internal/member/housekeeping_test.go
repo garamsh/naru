@@ -504,6 +504,24 @@ func TestHousekeeper_DefragmentsAnArmedMemberWhoseDataIsOverTheLineOnceInTheCool
 	assert.Len(t, cl.defragged, 3, "a new term starts its own count")
 }
 
+func TestHousekeeper_RetriesAFailedDefragmentationOfAnArmedMemberAtTheNextPass(t *testing.T) {
+	const quota = 512 << 20
+	line := int64(quota / member.DisarmShare)
+	cl := fakeMembers(3)
+	cl.dbSize, cl.inUse = line+10<<20, line+5<<20
+	cl.alarms = []*etcdserverpb.AlarmMember{{MemberID: 1, Alarm: etcdserverpb.AlarmType_NOSPACE}}
+	cl.failDefrag = map[string]bool{cl.members[0].ClientURLs[0]: true}
+	now := time.Now()
+	h := &member.Housekeeper{Client: cl, Quota: quota, Now: func() time.Time { return now }, Log: slog.New(slog.DiscardHandler)}
+
+	require.ErrorContains(t, h.Pass(t.Context()), "defragment m1")
+	delete(cl.failDefrag, cl.members[0].ClientURLs[0])
+	now = now.Add(time.Minute)
+	require.NoError(t, h.Pass(t.Context()))
+
+	assert.Len(t, cl.defragged, 2, "a defragmentation that failed freed nothing and starts no cooldown")
+}
+
 func TestHousekeeper_DefragmentsAnArmedMemberOverTheLineWhateverItCountsInUse(t *testing.T) {
 	const quota = 512 << 20
 	line := int64(quota / member.DisarmShare)
