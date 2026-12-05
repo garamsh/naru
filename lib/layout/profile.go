@@ -140,10 +140,9 @@ func (p HostProfile) Check() error {
 	if err := p.checkMeshPool(); err != nil {
 		return err
 	}
-	for what, pem := range map[string]string{"apiClientCA": p.APIClientCA} {
-		if strings.Contains(pem, "PRIVATE KEY") {
-			return fmt.Errorf("%s holds a private key: a host profile carries nothing that is one host's own", what)
-		}
+	if p.APIClientCA != "" {
+		return errors.New("apiClientCA is refused: remove it from the profile (and --api-client-ca from gen host-profile); " +
+			"a joined host's Node API trusts the signer's authorities, so reach it with a person file the signer issued")
 	}
 	for _, r := range p.Registries {
 		if strings.Contains(r.CA, "PRIVATE KEY") {
@@ -205,19 +204,6 @@ func probeHost(pool netip.Prefix) (JoinedHost, error) {
 	}, nil
 }
 
-// trustSet is the PEM bundle of the authorities the Node API's clients' certificates chain to: the
-// profile's and the one orch's callers do, which holds the operator authority beside orch's
-// (ADR 0100). An authority that is empty is left out.
-func trustSet(authorities ...string) string {
-	var b strings.Builder
-	for _, a := range authorities {
-		if a = strings.TrimSpace(a); a != "" {
-			b.WriteString(a + "\n")
-		}
-	}
-	return b.String()
-}
-
 // Node is the Node of host h under the profile: the host API served from the certificate orch issued
 // for the key the host made, naru-hostd's clients trusted through the authority orch's certificate
 // chains to, and spec.host.orch so its agent keeps reporting. Its UserData is the host's naru.yaml.
@@ -237,7 +223,7 @@ func (p HostProfile) Node(h JoinedHost) (Node, error) {
 		HostNetwork: p.Network, Storage: p.Storage, Extensions: p.Extensions,
 		Host: &Host{
 			Region: h.Region, Labels: h.Labels, Certificate: h.Certificate, KeyFile: HostKeyFile,
-			ClientCA: h.OrchCA, APIClientCA: trustSet(p.APIClientCA, h.OrchCA),
+			ClientCA: h.OrchCA, APIClientCA: h.OrchCA,
 			RevocationPublicKey: h.RevocationPublicKey, RevocationList: h.CRL,
 		},
 		HostOrch: &HostOrch{URL: p.Orch.URL, CASHA256: p.Orch.CASHA256, EnrollKey: JoinedEnrollKey},
