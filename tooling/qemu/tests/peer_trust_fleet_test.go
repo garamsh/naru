@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -44,7 +45,18 @@ func TestFleet_ASignerHostAndAHostWithoutTheSignersHostAuthorityTakeEachOthersPa
 	f.startOrch()
 	const signer = 1
 	other := f.hosts()[0]
-	f.admit(f.enroll(signer, f.enrollmentKey()), "eu-1")
+	// A signer host's client authorities are its signer's, so its user-data has no entry for the
+	// harness's enroll to rewrite.
+	key := f.enrollmentKey()
+	f.edit(signer, func(file string) error {
+		if err := seed.Set(file, f.revPub, "spec", "host", "revocationPublicKey"); err != nil {
+			return err
+		}
+		return seed.Set(file, map[string]any{"url": "https://" + nodeIP(1) + ":" + orchPort, "caSHA256": f.caSHA, "enrollKey": key}, "spec", "host", "orch")
+	})
+	eventually(t, "the signer host shows a pairing code", func() bool { return pairingCode.MatchString(f.node(signer).Console()) })
+	codes := pairingCode.FindAllStringSubmatch(f.node(signer).Console(), -1)
+	f.admit(codes[len(codes)-1][1], "eu-1")
 	require.NoError(t, f.node(signer).WaitFor(context.Background(), bootTimeout, "admitted"))
 	f.enrollAndAdmit("eu-1")
 
@@ -54,9 +66,17 @@ func TestFleet_ASignerHostAndAHostWithoutTheSignersHostAuthorityTakeEachOthersPa
 	require.NoError(t, err)
 	without := strings.Replace(f.orchTrust, f.hostAuthority, "", 1)
 	require.NotEqual(t, f.orchTrust, without, "setup: orch's authorities held the signer's host authority")
-	f.edit(other, func(file string) error {
-		return seed.SetFile(file, hostClientCA, strings.TrimSuffix(string(older), "\n")+"\n"+without)
-	})
+	// Not f.edit, whose power cycle just after an enrollment can lose the pair the host has not yet
+	// flushed to its disk.
+	nd := f.node(other)
+	file := userDataOf(nd)
+	require.NoError(t, seed.SetFile(file, hostClientCA, strings.TrimSuffix(string(older), "\n")+"\n"+without))
+	ud, err := os.ReadFile(file)
+	require.NoError(t, err)
+	nc, err := os.ReadFile(filepath.Join(filepath.Dir(file), "network-config"))
+	require.NoError(t, err)
+	require.NoError(t, nd.ReplaceUserData(ud, nc))
+	require.NoError(t, nd.RebootGracefully(bootTimeout))
 
 	signerCrt, signerKey := hostPairOnDisk(t, f.node(signer), f.dir, "signer-host")
 	otherCrt, otherKey := hostPairOnDisk(t, f.node(other), f.dir, "other-host")
