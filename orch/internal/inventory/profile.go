@@ -21,7 +21,7 @@ func (s *service) Profile(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	p, err := layout.ParseHostProfile(b)
+	p, err := parseStored(b)
 	if err != nil {
 		return nil, err
 	}
@@ -153,9 +153,9 @@ func meshPoolOf(raw []byte) (netip.Prefix, error) {
 	if raw == nil {
 		return netip.Prefix{}, nil
 	}
-	p, err := layout.ParseHostProfile(raw)
+	p, err := parseStored(raw)
 	if err != nil {
-		return netip.Prefix{}, fmt.Errorf("%w: the stored host profile: %v", ErrConflict, err)
+		return netip.Prefix{}, err
 	}
 	if p.MeshPool == nil {
 		return netip.Prefix{}, nil
@@ -225,9 +225,9 @@ func (s *service) planJoined(ctx context.Context, p Pending) (joinedPlan, error)
 	if err != nil {
 		return joinedPlan{}, err
 	}
-	prof, err := layout.ParseHostProfile(raw)
+	prof, err := parseStored(raw)
 	if err != nil {
-		return joinedPlan{}, fmt.Errorf("%w: the stored host profile: %v", ErrConflict, err)
+		return joinedPlan{}, err
 	}
 	addr, err := hostAddress(p.Address)
 	if err != nil || !addr.Is4() {
