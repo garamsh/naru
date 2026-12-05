@@ -285,7 +285,7 @@ func (r *Reconciler) logDropped(dropped []Dropped) {
 // before at: every admitted host that may hold a table has acknowledged rev or above, or, for one
 // that has not, the longest max age it reported for its proxy and hostapi.RouteRelease have passed
 // since at, after which it forwards on no table sent before rev (ADR 0112 item 6). A host removed
-// from the inventory leaves the set.
+// from the inventory or abandoned leaves the set.
 func (r *Reconciler) Delivered(ctx context.Context, rev int64, at time.Time) (bool, error) {
 	acks, err := r.cfg.Acks.Acks(ctx)
 	if err != nil {
