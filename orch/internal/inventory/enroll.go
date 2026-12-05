@@ -35,7 +35,7 @@ func (s *service) Enroll(ctx context.Context, source string, req orchapi.EnrollR
 	}
 	// A certificate request can be sent again by whoever captured it, so the host proves it holds
 	// the private key now, before anything is written.
-	if err := orchapi.VerifyProof(req.PublicKey, req.HostID, timeValue, signature, s.clock.Now()); err != nil {
+	if err := orchapi.VerifyProof(req.PublicKey, orchapi.ProofEnroll, req.HostID, timeValue, signature, s.clock.Now()); err != nil {
 		reason := fmt.Errorf("%w: %w: update naru-hostd and set the host's clock within %s of orch's", ErrKeyRefused, err, orchapi.ProofSkew)
 		return orchapi.EnrollStatus{}, s.refused(ctx, key, req, reason)
 	}
@@ -200,7 +200,7 @@ func (s *service) Poll(ctx context.Context, source, hostID, timeValue, signature
 		return orchapi.EnrollStatus{}, ErrRateLimited
 	}
 	if h, err := s.store.GetHost(ctx, hostID); err == nil {
-		if err := orchapi.VerifyProof(h.PublicKey, hostID, timeValue, signature, s.clock.Now()); err != nil {
+		if err := orchapi.VerifyProof(h.PublicKey, orchapi.ProofPoll, hostID, timeValue, signature, s.clock.Now()); err != nil {
 			return orchapi.EnrollStatus{}, ErrNotFound
 		}
 		cfg, err := s.configFor(ctx, h)
@@ -215,7 +215,7 @@ func (s *service) Poll(ctx context.Context, source, hostID, timeValue, signature
 	if err != nil {
 		return orchapi.EnrollStatus{}, err
 	}
-	if err := orchapi.VerifyProof(p.PublicKey, hostID, timeValue, signature, s.clock.Now()); err != nil {
+	if err := orchapi.VerifyProof(p.PublicKey, orchapi.ProofPoll, hostID, timeValue, signature, s.clock.Now()); err != nil {
 		return orchapi.EnrollStatus{}, ErrNotFound
 	}
 	return orchapi.EnrollStatus{State: orchapi.StatePending, Code: identity.PairingCode(p.PublicKey)}, nil

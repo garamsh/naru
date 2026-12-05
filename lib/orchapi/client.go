@@ -176,7 +176,7 @@ func (c *Client) Pending(ctx context.Context) ([]Pending, error) {
 // Enroll sends an enrollment request, proving it holds key, the private half of req's public key,
 // as a poll does. It needs no client certificate.
 func (c *Client) Enroll(ctx context.Context, req EnrollRequest, key crypto.Signer, now time.Time) (EnrollStatus, error) {
-	tv, sig, err := SignProof(key, req.HostID, now)
+	tv, sig, err := SignProof(key, ProofEnroll, req.HostID, now)
 	if err != nil {
 		return EnrollStatus{}, err
 	}
@@ -187,7 +187,7 @@ func (c *Client) Enroll(ctx context.Context, req EnrollRequest, key crypto.Signe
 
 // PollEnrollment asks for hostID's enrollment, proving it holds the host's key.
 func (c *Client) PollEnrollment(ctx context.Context, hostID string, key crypto.Signer, now time.Time) (EnrollStatus, error) {
-	tv, sig, err := SignProof(key, hostID, now)
+	tv, sig, err := SignProof(key, ProofPoll, hostID, now)
 	if err != nil {
 		return EnrollStatus{}, err
 	}

@@ -197,6 +197,20 @@ func TestEnrollmentWithoutAFreshProofOfTheHostKeyIsRefused(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, resp.StatusCode, "no proof")
 	assert.Equal(t, inventory.ErrKeyRefused.Error(), unproved.Message, "no proof")
 
+	// A proof the host's key made for a poll is no proof of an enrollment, and the reverse.
+	send := func(method, path string, purpose orchapi.ProofPurpose) int {
+		tv, sig, err := orchapi.SignProof(h.key, purpose, h.id, now)
+		require.NoError(t, err)
+		r, err := http.NewRequestWithContext(t.Context(), method, "https://"+o.c.Members[0].Addr()+path, bytes.NewReader(b))
+		require.NoError(t, err)
+		r.Header.Set(orchapi.HeaderTime, tv)
+		r.Header.Set(orchapi.HeaderSignature, sig)
+		res, err := hc.Do(r)
+		require.NoError(t, err)
+		require.NoError(t, res.Body.Close())
+		return res.StatusCode
+	}
+	assert.Equal(t, http.StatusForbidden, send(http.MethodPost, "/v1/enroll", orchapi.ProofPoll), "a poll's proof")
 	for what, try := range map[string]struct {
 		key crypto.Signer
 		at  time.Time
@@ -219,4 +233,6 @@ func TestEnrollmentWithoutAFreshProofOfTheHostKeyIsRefused(t *testing.T) {
 
 	_, err = o.anon.Enroll(t.Context(), req, h.key, now.Add(-orchapi.ProofSkew+time.Second))
 	require.NoError(t, err, "control: the host's key and a time inside the skew")
+	assert.Equal(t, http.StatusNotFound, send(http.MethodGet, "/v1/enroll/"+h.id, orchapi.ProofEnroll), "an enrollment's proof on a poll")
+	assert.Equal(t, http.StatusOK, send(http.MethodGet, "/v1/enroll/"+h.id, orchapi.ProofPoll), "control: a poll's proof on a poll")
 }
