@@ -5,7 +5,9 @@ info:
   x-spec-release: 1
   description: The Machine API of naru. The requirements are docs/architecture/machines.md §The API, numbered
     and mapped to their checks in conformance.md. A server refuses a request field it does not name; a
-    client ignores one in an answer.
+    client ignores one in an answer. A later release may add a value to an enumeration
+    (x-extensible-enum), which a client does not refuse (MA-41). A JSON request body is at most 4 MiB (4194304
+    bytes). The rules a schema cannot state are in MA-26.
 servers:
 - url: https://{member}/machines/v1alpha1
   variables:
@@ -48,6 +50,7 @@ paths:
       required: true
       schema:
         type: string
+        pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
     put:
       operationId: createMachine
       summary: Create or restore a Machine
@@ -103,6 +106,7 @@ paths:
       required: true
       schema:
         type: string
+        pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
     post:
       operationId: startMachine
       summary: Set the desired state to running
@@ -122,6 +126,7 @@ paths:
       required: true
       schema:
         type: string
+        pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
     post:
       operationId: stopMachine
       summary: Set the desired state to stopped
@@ -147,6 +152,7 @@ paths:
       required: true
       schema:
         type: string
+        pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
     post:
       operationId: exec
       summary: Run a command in the running Machine
@@ -172,6 +178,7 @@ paths:
       required: true
       schema:
         type: string
+        pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
     - name: path
       in: query
       required: true
@@ -244,6 +251,7 @@ paths:
       required: true
       schema:
         type: string
+        pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
     put:
       operationId: putSnapshot
       summary: Snapshot a Machine's volumes
@@ -295,6 +303,8 @@ paths:
       required: true
       schema:
         type: string
+        maxLength: 253
+        pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$'
     put:
       operationId: putAlias
       summary: Publish a hostname for a Machine
@@ -393,13 +403,14 @@ components:
   schemas:
     State:
       type: string
-      enum:
+      description: A reader keeps a value it does not name.
+      x-extensible-enum:
       - running
       - stopped
     Phase:
       type: string
       description: A reader takes a value it does not name as unknown.
-      enum:
+      x-extensible-enum:
       - pending
       - starting
       - running
@@ -413,45 +424,46 @@ components:
     SnapshotPhase:
       type: string
       description: A reader takes a value it does not name as unknown.
-      enum:
+      x-extensible-enum:
       - pending
       - ready
       - failed
       - unknown
     ServiceProtocol:
       type: string
-      enum:
+      description: A reader keeps a value it does not name.
+      x-extensible-enum:
       - http
       - tcp
     SnapshotKind:
       type: string
       description: A reader takes a value it does not name as absent.
-      enum:
+      x-extensible-enum:
       - volumes
       - memory
     MoveKind:
       type: string
       description: A reader takes a value it does not name as absent.
-      enum:
+      x-extensible-enum:
       - cold
       - snapshot
       - live
     ResizeKind:
       type: string
       description: A reader takes a value it does not name as absent.
-      enum:
+      x-extensible-enum:
       - cpu
       - memory
     EventType:
       type: string
       description: A reader skips a type it does not know.
-      enum:
+      x-extensible-enum:
       - status
       - deleted
     Code:
       type: string
       description: A reader keeps a code it does not know.
-      enum:
+      x-extensible-enum:
       - invalid
       - forbidden
       - not-found
@@ -514,8 +526,10 @@ components:
       - status
       properties:
         name:
+          pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
           type: string
         id:
+          pattern: '^[0-9a-f]{16}$'
           type: string
         spec:
           $ref: '#/components/schemas/Spec'
@@ -530,19 +544,20 @@ components:
       - rootDiskBytes
       properties:
         image:
+          pattern: '^[^@\s]+@sha256:[0-9a-f]{64}$'
           type: string
           description: repository@sha256:<64 hex digits>
         cpu:
           type: integer
-          minimum: 0
+          minimum: 1
         memoryBytes:
           type: integer
           format: int64
-          minimum: 0
+          minimum: 1
         rootDiskBytes:
           type: integer
           format: int64
-          minimum: 0
+          minimum: 1
         volumes:
           type: array
           items:
@@ -556,6 +571,8 @@ components:
           items:
             type: string
         env:
+          propertyNames:
+            pattern: '^[^=]+$'
           type: object
           additionalProperties:
             type: string
@@ -563,8 +580,12 @@ components:
         user:
           type: string
         workingDir:
+          pattern: '^(/|(/[^/]+)+)?$'
+          description: Empty, or absolute and clean.
           type: string
         files:
+          maxItems: 64
+          description: At most 1 MiB (1048576 bytes) of content together, each path once.
           type: array
           items:
             $ref: '#/components/schemas/File'
@@ -588,12 +609,15 @@ components:
       - mountPath
       properties:
         name:
+          pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
           type: string
         sizeBytes:
           type: integer
           format: int64
-          minimum: 0
+          minimum: 1
         mountPath:
+          pattern: '^(/[^/]+)+$'
+          description: Absolute and clean, not /, and not at or under /proc, /sys, /dev or /run/mvmd; unique in its list.
           type: string
     File:
       type: object
@@ -602,8 +626,11 @@ components:
       - mode
       properties:
         path:
+          pattern: '^(/[^/]+)+$'
+          description: Absolute and clean, not /, and not at or under /proc, /sys, /dev or /run/mvmd; unique in its list.
           type: string
         mode:
+          maximum: 4095
           type: integer
           minimum: 0
         content:
@@ -623,15 +650,22 @@ components:
       - protocol
       properties:
         name:
+          pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+          maxLength: 43
+          description: Holds no "--"; unique among the services.
           type: string
         port:
+          maximum: 65535
           type: integer
-          minimum: 0
+          minimum: 1
         protocol:
           $ref: '#/components/schemas/ServiceProtocol'
         proxyProtocol:
           type: string
-          description: Absent or v2.
+          description: Absent, empty or v2.
+          x-extensible-enum:
+          - ''
+          - v2
     NetworkPolicy:
       type: object
       properties:
@@ -646,11 +680,19 @@ components:
       - protocol
       properties:
         prefix:
+          description: A CIDR prefix whose host bits are zero.
           type: string
         protocol:
           type: string
-          description: tcp, udp, icmp, icmpv6 or any.
+          description: icmp takes an IPv4 prefix and icmpv6 an IPv6 one.
+          x-extensible-enum:
+          - tcp
+          - udp
+          - icmp
+          - icmpv6
+          - any
         ports:
+          description: Only with tcp or udp.
           type: array
           items:
             $ref: '#/components/schemas/PortRange'
@@ -661,11 +703,14 @@ components:
       - last
       properties:
         first:
+          maximum: 65535
           type: integer
-          minimum: 0
+          minimum: 1
         last:
+          maximum: 65535
+          description: At least first.
           type: integer
-          minimum: 0
+          minimum: 1
     Shape:
       type: object
       properties:
@@ -676,6 +721,7 @@ components:
           additionalProperties:
             type: string
         gpu:
+          description: A GPU Machine's cpu is at least 8 per GPU and its memoryBytes a whole number of GiB.
           $ref: '#/components/schemas/GPU'
     GPU:
       type: object
@@ -684,16 +730,18 @@ components:
       - count
       properties:
         model:
+          minLength: 1
           type: string
         count:
           type: integer
-          minimum: 0
+          minimum: 1
     SnapshotSource:
       type: object
       required:
       - snapshot
       properties:
         snapshot:
+          pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
           type: string
     Status:
       type: object
@@ -784,6 +832,8 @@ components:
       - command
       properties:
         command:
+          minItems: 1
+          description: The first element is not empty.
           type: array
           items:
             type: string
@@ -818,6 +868,7 @@ components:
       - machine
       properties:
         machine:
+          pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
           type: string
     Snapshot:
       type: object
@@ -859,12 +910,15 @@ components:
       - machine
       properties:
         machine:
+          pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
           type: string
         service:
           type: string
         certificate:
+          description: A PEM certificate whose subject alternative names cover the hostname, valid now.
           type: string
         key:
+          description: The certificate's PEM private key.
           type: string
     Alias:
       type: object
@@ -914,6 +968,11 @@ components:
       - signed
       properties:
         signed:
+          description: |-
+            Base64 of the UTF-8 JSON {"request":R,"signature":S,"certificate":C}. R is
+            {"action":"renew-caller","expiresAt":RFC 3339 time,"body":{"csr":base64 DER PKCS#10 of the new key}}.
+            S is base64 of the ASN.1 DER ECDSA signature, by the current certificate's key, of the SHA-256
+            of R's bytes as they stand in the envelope. C is base64 of the current certificate's DER.
           type: string
           format: byte
     Credential:

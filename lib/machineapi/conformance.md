@@ -33,7 +33,7 @@ A scenario is the exported function of that name in `lib/machineapi/machineapite
 | MA-25 | The codes and their statuses; a client keeps an unknown one | The scenarios that refuse | 429 `rate-limited`, 500 `internal`, 501 `unimplemented`, 503 `unavailable`; a client's unknown code |
 | MA-26 | The library's rules apply in every implementation | `Create`, `Aliases` | Most of the spec's checks, the GPU Machine's |
 | MA-27 | Secrets are never read back | `Secrets`, `Aliases` | A snapshot's spec |
-| MA-28 | An unknown request field is 400 `invalid` | none | All of it: the client sends no unknown field |
+| MA-28 | An unknown request field is 400 `invalid` | `UnknownField` (a create, in the spec and in a volume) | The other requests |
 | MA-29 | Event types; a cursor the log never gave is 400 | `Events` | None found |
 | MA-30 | A snapshot's phases; a client reads an unknown one as `unknown` | `Snapshots` (`ready`) | `failed`, the client's rule |
 | MA-31 | A create's phase is `pending` | `Create`, `Events` | None found |
@@ -41,9 +41,11 @@ A scenario is the exported function of that name in `lib/machineapi/machineapite
 | MA-33 | `reason` names no figure of capacity | none | All of it |
 | MA-34 | `address` is the stable name, never the private address | `Create` | That a move keeps it |
 | MA-35 | `generation` and `observedGeneration` | `Create`, `StartStop` (`generation`) | `observedGeneration` |
-| MA-36 | No host field; a silent host shows `unknown` | none | All of it |
+| MA-36 | No host field; a silent host shows `unknown` | `NoHost` (no field of a running Machine, its status or its address is named for a host) | A silent host: no hook silences one |
 | MA-37 | A `lost` Machine | none | All of it |
 | MA-38 | The capabilities a Machine reports | `Create`, `Info` (`volumes`, `cold`) | `resize`, `gpu` |
 | MA-39 | A call the capabilities exclude is 409 | none | All of it: release 1 has no operation a capability excludes |
+| MA-40 | The form of a renewal's `signed` | `Credentials` (the client's signing renews) | An Ed25519 key, the exact bytes signed beyond what the client sends; `lib/machineapi/signedrequest` tests an envelope built by hand |
+| MA-41 | Open enums: a client takes a value it does not know; a server refuses one in a request | none | All of it by a scenario: the client sends no unknown value |
 
 The client's own rules (an unknown phase, capability, field or code) are tested in `lib/machineapi`, not by a scenario, since a scenario drives a server.

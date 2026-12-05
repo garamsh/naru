@@ -23,6 +23,6 @@
 //     machineapitest; until then the version stays below v1.
 //
 // So a client meets additions it does not know. This one reads an unknown phase as PhaseUnknown, an
-// unknown capability value as absent, an unknown field as nothing and an unknown error code as the
-// string it is.
+// unknown capability value as absent, an unknown field as nothing and an unknown error code, state
+// or protocol as the string it is (MA-41).
 package machineapi

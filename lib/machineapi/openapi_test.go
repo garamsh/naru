@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,14 +30,9 @@ import (
 
 type node = map[string]any
 
-// requests are the schemas a request body holds. Their required properties are those a server
-// refuses a body without, so a subset of the fields Go always writes; every other schema's are all
-// of them.
-var requests = []string{
-	"Spec", "Volume", "File", "Service", "NetworkPolicy", "Rule", "PortRange", "Shape", "GPU",
-	"SnapshotSource", "StopRequest", "ExecRequest", "SnapshotRequest", "AliasRequest",
-	"RegisterRequest", "RenewRequest",
-}
+// leftOut are the fields an answer always writes and a request may leave out, by schema. Every
+// other field Go always writes is required.
+var leftOut = map[string][]string{"Spec": {"networkPolicy", "shape"}}
 
 func description(t *testing.T) node {
 	t.Helper()
@@ -134,7 +130,8 @@ func schemaOf(t *testing.T, e ast.Expr) node {
 	return nil
 }
 
-// shape is s without what the Go types do not state.
+// shape is s without what the Go types do not state. A minimum stays, as 0: an unsigned type has
+// one, whatever its value.
 func shape(s any) any {
 	m, ok := s.(node)
 	if !ok {
@@ -142,7 +139,11 @@ func shape(s any) any {
 	}
 	out := node{}
 	for k, v := range m {
-		if k != "description" && k != "maximum" {
+		switch k {
+		case "description", "maximum", "pattern", "maxLength", "minLength", "maxItems", "minItems", "propertyNames", "x-extensible-enum":
+		case "minimum":
+			out[k] = 0
+		default:
 			out[k] = shape(v)
 		}
 	}
@@ -173,11 +174,12 @@ func TestOpenAPI_DescribesTheGoTypes(t *testing.T) {
 
 	for name, values := range enums {
 		var listed []string
-		for _, v := range at(schemas, name, "enum").([]any) {
+		for _, v := range at(schemas, name, "x-extensible-enum").([]any) {
 			listed = append(listed, v.(string))
 		}
 		assert.ElementsMatch(t, values, listed, "the values of %s", name)
 		assert.Equal(t, "string", at(schemas, name, "type"), name)
+		assert.Nil(t, at(schemas, name, "enum"), "%s is open", name)
 	}
 	for name, s := range structs {
 		fields, always := node{}, []string{}
@@ -185,7 +187,7 @@ func TestOpenAPI_DescribesTheGoTypes(t *testing.T) {
 			field, opts, _ := strings.Cut(jsonTag(f), ",")
 			require.NotEmpty(t, field, "%s has a field without a JSON name", name)
 			fields[field] = schemaOf(t, f.Type)
-			if opts != "omitempty" {
+			if opts != "omitempty" && !slices.Contains(leftOut[name], field) {
 				always = append(always, field)
 			}
 		}
@@ -196,11 +198,7 @@ func TestOpenAPI_DescribesTheGoTypes(t *testing.T) {
 		for _, v := range list {
 			required = append(required, v.(string))
 		}
-		if slices.Contains(requests, name) {
-			assert.Subset(t, always, required, "the required properties of %s", name)
-		} else {
-			assert.ElementsMatch(t, always, required, "the required properties of %s", name)
-		}
+		assert.ElementsMatch(t, always, required, "the required properties of %s", name)
 	}
 }
 
@@ -331,4 +329,46 @@ func TestOpenAPI_DescribesTheClientsOperations(t *testing.T) {
 		assert.ElementsMatch(t, query, params, "%s: the query parameters", name)
 	}
 	assert.ElementsMatch(t, called, described, "openapi.yaml has the client's operations and no other")
+}
+
+// The patterns and bounds the description states are those the checks apply.
+func TestOpenAPI_StatesTheBoundsTheChecksApply(t *testing.T) {
+	d := description(t)
+	schemas := at(d, "components", "schemas")
+	property := func(schema, name, key string) any { return at(schemas, schema, "properties", name, key) }
+	matches := func(schema, name, v string) bool {
+		return regexp.MustCompile(property(schema, name, "pattern").(string)).MatchString(v)
+	}
+	valid := func() machineapi.Spec {
+		return machineapi.Spec{
+			Image: "r.test/a@sha256:" + strings.Repeat("0", 64), CPU: 1, MemoryBytes: 1, RootDiskBytes: 1,
+		}
+	}
+	require.NoError(t, valid().Check())
+
+	for _, v := range []string{"a", "a-1", strings.Repeat("a", 63), strings.Repeat("a", 64), "", "-a", "a-", "A", "a.b"} {
+		assert.Equal(t, machineapi.CheckName(v) == nil, matches("Volume", "name", v), "the name %q", v)
+	}
+	for _, v := range []string{valid().Image, "r.test/a:latest", "a b@sha256:" + strings.Repeat("0", 64)} {
+		s := valid()
+		s.Image = v
+		assert.Equal(t, s.Check() == nil, matches("Spec", "image", v), "the image %q", v)
+	}
+	for _, v := range []string{"/a", "/a/b", "/", "a", "/a/", "//a"} {
+		assert.Equal(t, machineapi.CheckPath(v) == nil, matches("File", "path", v), "the path %q", v)
+	}
+	assert.EqualValues(t, machineapi.MaxServiceName, property("Service", "name", "maxLength"))
+	assert.EqualValues(t, machineapi.MaxExecSeconds, property("ExecRequest", "timeoutSeconds", "maximum"))
+	assert.EqualValues(t, machineapi.MaxGraceSeconds, property("StopRequest", "graceSeconds", "maximum"))
+	files := func(n int, mode uint32) error {
+		s := valid()
+		for i := range n {
+			s.Files = append(s.Files, machineapi.File{Path: "/f" + strconv.Itoa(i), Mode: mode})
+		}
+		return s.Check()
+	}
+	count, mode := property("Spec", "files", "maxItems").(int), uint32(property("File", "mode", "maximum").(int))
+	assert.NoError(t, files(count, mode))
+	assert.Error(t, files(count+1, mode))
+	assert.Error(t, files(1, mode+1))
 }
