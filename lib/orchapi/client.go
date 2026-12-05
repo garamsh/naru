@@ -119,8 +119,9 @@ func PinError(pin []byte, chain []*x509.Certificate) error {
 	for _, p := range chain {
 		if sum := sha256.Sum256(p.Raw); bytes.Equal(sum[:], pin) {
 			return errors.New("the pin of orch's authority (--orch-ca-sha256, spec.host.orch.caSHA256 or spec.join.orch.caSHA256) " +
-				"is the SHA-256 of the authority's certificate, which is no longer accepted: render the seed or the " +
-				"profile again with the `key SHA-256` that `naructl signer ca` prints for the orch authority")
+				"is the SHA-256 of the authority's certificate, which is no longer accepted: use the `key SHA-256` that " +
+				"`naructl signer ca` prints for the orch authority. On a running host, `naructl apply --mode reboot` a patch " +
+				"of spec.host.orch.caSHA256; for a new host, render the seed or the profile again")
 		}
 	}
 	return errors.New("orch's chain holds no authority with the pinned key")

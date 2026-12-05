@@ -33,7 +33,7 @@ type JoinOrch struct {
 	URL string `yaml:"url"`
 	// CASHA256 is the hex SHA-256 of the public key (SubjectPublicKeyInfo) of the authority orch's
 	// certificate chains to, which a re-signing keeps
-	// is taken too (ADR 0122).
+	// (ADR 0122).
 	CASHA256 string `yaml:"caSHA256"`
 }
 
