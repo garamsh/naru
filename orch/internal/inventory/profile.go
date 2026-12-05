@@ -23,7 +23,7 @@ func (s *service) Profile(ctx context.Context) ([]byte, error) {
 	}
 	p, err := layout.ParseHostProfile(b)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: the stored host profile: %v", ErrConflict, err)
 	}
 	return shown(p).Marshal()
 }
