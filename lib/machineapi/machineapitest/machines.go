@@ -250,7 +250,8 @@ func RunningOnly(t *testing.T, c Config) {
 // FileWrites checks that a file write follows no link and creates the missing directories of its
 // path: a link at the final component is replaced and its target keeps its content; a link at
 // another component, one where a directory is missing, a file where the path needs a directory, and
-// a directory at the path are 422 invalid, and nothing is written.
+// a directory at the path are 422 invalid, and nothing is written. A path with a .. component, and /
+// itself, are 422 invalid too.
 func FileWrites(t *testing.T, c Config) {
 	c = c.check(t)
 	require.NotNil(t, c.Symlink, "Config.Symlink")
@@ -302,6 +303,12 @@ func FileWrites(t *testing.T, c Config) {
 	require.NoError(t, write("/plain", "plain"))
 	refused(t, write("/plain/token", "x"), http.StatusUnprocessableEntity, machineapi.CodeInvalid, "a write where a file is in the way")
 	holds("/plain", "plain", "the file in the way is left")
+
+	require.NoError(t, write("/dots/kept", "kept"))
+	refused(t, write("/dots/../dotted", "x"), http.StatusUnprocessableEntity, machineapi.CodeInvalid, "a write at a path with ..")
+	absent("/dotted", "a write at a path with .. writes nothing where it leads")
+	refused(t, write("/../escaped", "x"), http.StatusUnprocessableEntity, machineapi.CodeInvalid, "a write at a path with .. above the volume")
+	refused(t, c.Caller.WriteFile(ctx, name, "/", []byte("x")), http.StatusUnprocessableEntity, machineapi.CodeInvalid, "a write at /")
 }
 
 // CursorExpired checks that a cursor older than the log keeps is 410, so the caller lists again,
