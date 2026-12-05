@@ -265,7 +265,7 @@ func (s *Server) serving(a config.API, revocations *identity.RevocationList) (*s
 var errNoSignerPair = errors.New("the Node's signer has not written its pair and pool yet")
 
 // signerFiles is the pair and the pool the Node's signer writes in dir (ADR 0125), read again
-// whenever one changes, with extra, spec.api.clientCA, trusted beside the pool.
+// whenever one changes.
 type signerFiles struct {
 	dir string
 

@@ -84,6 +84,25 @@ type JoinedHost struct {
 // ParseHostProfile reads a profile and checks it. A field the type does not have is refused, which
 // is how a profile that carries a token or an authority key is.
 func ParseHostProfile(b []byte) (HostProfile, error) {
+	p, err := decodeHostProfile(b)
+	if err != nil {
+		return p, err
+	}
+	return p, p.Check()
+}
+
+// ParseStoredHostProfile reads a profile orch already stores, which an earlier release may have
+// accepted with apiClientCA: the field is dropped, ignored says so, and the rest is checked, so that
+// an upgrade does not stop what reads the profile (ADR 0133).
+func ParseStoredHostProfile(b []byte) (p HostProfile, ignored bool, err error) {
+	if p, err = decodeHostProfile(b); err != nil {
+		return p, false, err
+	}
+	ignored, p.APIClientCA = p.APIClientCA != "", ""
+	return p, ignored, p.Check()
+}
+
+func decodeHostProfile(b []byte) (HostProfile, error) {
 	var p HostProfile
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	dec.KnownFields(true)
@@ -93,7 +112,7 @@ func ParseHostProfile(b []byte) (HostProfile, error) {
 		}
 		return p, fmt.Errorf("the host profile: %w", err)
 	}
-	return p, p.Check()
+	return p, nil
 }
 
 // Marshal is the profile as YAML.

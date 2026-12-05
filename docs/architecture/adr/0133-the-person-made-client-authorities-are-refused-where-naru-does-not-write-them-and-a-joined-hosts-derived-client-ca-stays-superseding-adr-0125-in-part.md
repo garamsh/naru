@@ -16,7 +16,7 @@ Drafted for garamsh/naru#462. It supersedes [ADR 0125](./0125-a-signer-issues-it
 
 The PM, 2026-12-05:
 
-1. **The profile's `apiClientCA` is refused.** Orch writes a joined host's `spec.api.clientCA` from its callers' authorities alone.
+1. **The profile's `apiClientCA` is refused.** Orch writes a joined host's `spec.api.clientCA` from its callers' authorities alone. The refusal is made where a profile is written and where a joined host is admitted; a profile orch already stores is read with the field ignored, which orch logs once.
 2. **A Node with `spec.signer.nodeNames` takes no `spec.api.clientCA`, and no pair.** Its Node API serves the pair and trusts the pool its signer issues. `certificate`, `key` and `keyFile` are refused with `clientCA`, because a pair is served only with a `clientCA`.
 3. **Elsewhere the field stays.** On a joined host naru writes it, and a person does not set it by hand. A Node with no signer's pair that names its own pair still names its `clientCA`.
 
@@ -27,7 +27,7 @@ The PM, 2026-12-05:
 
 ## Consequences
 
-A Node that runs a signer with `nodeNames` and holds `spec.api.clientCA`, or a pair, is refused until they are removed. A profile that holds `apiClientCA`, stored by orch included, is refused until it is set again without it. A host already admitted with an `apiClientCA` keeps trusting it until its configuration is changed.
+A Node that runs a signer with `nodeNames` and holds `spec.api.clientCA`, or a pair, is refused until they are removed. A profile that holds `apiClientCA` is not stored. One orch already stores keeps serving what reads it, the field ignored, and no joined host is admitted from it until it is set again without it. A host already admitted with an `apiClientCA` keeps trusting it until its configuration is changed.
 
 ## Signs the decision was wrong
 

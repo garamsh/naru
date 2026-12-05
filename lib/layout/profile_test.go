@@ -129,7 +129,12 @@ func TestHostProfileCheck_RefusesAnAPIClientCA(t *testing.T) {
 	b, err := p.Marshal()
 	require.NoError(t, err)
 	_, err = layout.ParseHostProfile(b)
-	assert.ErrorContains(t, err, "apiClientCA is refused", "as orch reads a stored profile")
+	assert.ErrorContains(t, err, "apiClientCA is refused", "as a profile is written")
+
+	stored, ignored, err := layout.ParseStoredHostProfile(b)
+	require.NoError(t, err, "as orch reads a stored profile")
+	assert.True(t, ignored)
+	assert.Empty(t, stored.APIClientCA)
 }
 
 func TestHostProfileNode_CarriesTheRevocationKeyAndListToHostdAndTheNodeAPI(t *testing.T) {
