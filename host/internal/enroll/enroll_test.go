@@ -130,7 +130,8 @@ func (f *fakeOrch) enroll(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&req)
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if req.Key != f.secret || f.spent {
+	proved := orchapi.VerifyProof(req.PublicKey, req.HostID, r.Header.Get(orchapi.HeaderTime), r.Header.Get(orchapi.HeaderSignature), time.Now()) == nil
+	if req.Key != f.secret || f.spent || !proved {
 		f.refusals++
 		f.json(w, http.StatusForbidden, orchapi.Error{Message: "enrollment key refused"})
 		return
