@@ -12,11 +12,11 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
 	"net/http"
-	"os"
 	"path"
 	"path/filepath"
 	"strings"
@@ -26,7 +26,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/naru/lib/identity"
 	"github.com/garamsh/naru/lib/machineapi"
 	"github.com/garamsh/naru/lib/orchapi"
 	"github.com/garamsh/naru/lib/wire"
@@ -154,25 +153,6 @@ func (m *machineFleet) callerClient() *machineapi.Client {
 	return api
 }
 
-// grantAliasDomain has root grant the caller aliasDomain through the operator API: naructl has no
-// command for a caller's grant.
-func (m *machineFleet) grantAliasDomain() {
-	t := m.t
-	enc, err := os.ReadFile(m.root.file)
-	require.NoError(t, err)
-	pass, err := os.ReadFile(m.pass)
-	require.NoError(t, err)
-	p, err := identity.DecryptPerson(strings.TrimSpace(string(pass)), enc)
-	require.NoError(t, err)
-	pool := x509.NewCertPool()
-	require.True(t, pool.AppendCertsFromPEM([]byte(m.orchCA)))
-	conf := &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{p.Cert.Raw}, PrivateKey: p.Key}}, RootCAs: pool, MinVersion: tls.VersionTLS13}
-	cl, err := orchapi.New(m.orchURL(1), orchapi.HTTPClient(conf, 30*time.Second))
-	require.NoError(t, err)
-	_, err = cl.ApplyCaller(t.Context(), machineCaller, orchapi.CallerSpec{AliasDomains: []string{aliasDomain}})
-	require.NoError(t, err, "grant the caller "+aliasDomain)
-}
-
 // selfSigned is a throwaway certificate for name and its key, PEM.
 func selfSigned(t *testing.T, name string) (cert, key string) {
 	t.Helper()
@@ -256,18 +236,34 @@ func (m *machineFleet) awaitBound(i int, what string) {
 }
 
 // runsOn reports whether mvmd of host Node i runs a microVM of the Machine id, m-<id>-<epoch>, as
-// the host's own API lists it.
-func (m *machineFleet) runsOn(i int, id string) bool {
+// the host's own API lists it. An API that does not answer is an error, not an absence.
+func (m *machineFleet) runsOn(i int, id string) (bool, error) {
 	r := hctl(m.hostOfNode(i).Reader, []string{"microvm", "list"})
 	if r.Err != nil {
-		return false
+		return false, fmt.Errorf("microvm list of node %d: %w: %s", i, r.Err, r.Stderr)
 	}
 	for _, line := range strings.Split(r.Stdout, "\n") {
 		if fs := strings.Fields(line); len(fs) > 1 && strings.HasPrefix(fs[0], "m-"+id+"-") && fs[1] == "running" {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
+}
+
+// requireRuns asserts whether host Node i runs the Machine id, which its API must answer.
+func (m *machineFleet) requireRuns(i int, id string, want bool, what string) {
+	m.t.Helper()
+	got, err := m.runsOn(i, id)
+	require.NoError(m.t, err, what)
+	require.Equal(m.t, want, got, what)
+}
+
+// runsOnlyOn reports whether host Node i runs the Machine id and host Node not answers that it does
+// not.
+func (m *machineFleet) runsOnlyOn(i, not int, id string) bool {
+	on, onErr := m.runsOn(i, id)
+	off, offErr := m.runsOn(not, id)
+	return onErr == nil && offErr == nil && on && !off
 }
 
 // other is the host Node that is not i.
@@ -283,7 +279,10 @@ func (m *machineFleet) other(i int) int {
 // unreachable runs act, which returns once the Machine answers again, while the LAN client asks for
 // name every 200 ms, and returns how long the asks went unanswered.
 func (m *machineFleet) unreachable(name string, act func()) time.Duration {
-	stop, total := make(chan struct{}), make(chan time.Duration)
+	// Deferred too: an act that fails the test stops the asks, and total's buffer lets them return.
+	ctx, stop := context.WithCancel(m.t.Context())
+	defer stop()
+	total := make(chan time.Duration, 1)
 	go func() {
 		var sum time.Duration
 		var downSince time.Time
@@ -299,7 +298,7 @@ func (m *machineFleet) unreachable(name string, act func()) time.Duration {
 				downSince = time.Time{}
 			}
 			select {
-			case <-stop:
+			case <-ctx.Done():
 				if !downSince.IsZero() {
 					sum += time.Since(downSince)
 				}
@@ -310,7 +309,7 @@ func (m *machineFleet) unreachable(name string, act func()) time.Duration {
 		}
 	}()
 	act()
-	close(stop)
+	stop()
 	return <-total
 }
 
@@ -343,7 +342,7 @@ func TestFleet_AMachineKeepsItsNamesAndItsVolumeThroughAnOperatorMoveAndADrainBa
 	var refusal *machineapi.Error
 	require.ErrorAs(t, err, &refusal, "an alias outside every granted domain is refused")
 	require.Equal(t, machineapi.CodeAliasDomainNotGranted, refusal.Code)
-	m.grantAliasDomain()
+	m.must(m.orch("caller", "grant", "--name", machineCaller, "--alias-domain", aliasDomain), "caller grant")
 	_, created, err := m.api.PutAlias(ctx, aliasHost, machineapi.AliasRequest{Machine: machineName, Certificate: m.alias.cert, Key: m.alias.key})
 	require.NoError(t, err, "publish the alias")
 	require.True(t, created)
@@ -360,7 +359,8 @@ func TestFleet_AMachineKeepsItsNamesAndItsVolumeThroughAnOperatorMoveAndADrainBa
 	var first int
 	eventually(t, "the operator sees the Machine bound to a host", func() bool { first = m.boundTo(); return first != 0 })
 	second := m.other(first)
-	require.True(t, m.runsOn(first, before.ID) && !m.runsOn(second, before.ID), "the setup: the Machine runs on its host alone")
+	m.requireRuns(first, before.ID, true, "the setup: the Machine runs on its host")
+	m.requireRuns(second, before.ID, false, "the setup: the other host runs none")
 
 	// The operator moves it: it runs on the other host, and only there.
 	moved := m.unreachable(name, func() {
@@ -370,7 +370,7 @@ func TestFleet_AMachineKeepsItsNamesAndItsVolumeThroughAnOperatorMoveAndADrainBa
 		eventually(t, "the Machine answers by its stable name after the move", func() bool { return m.answers(name) })
 	})
 	eventually(t, "the move's clean up leaves the Machine on the other host alone", func() bool {
-		return m.runsOn(second, before.ID) && !m.runsOn(first, before.ID)
+		return m.runsOnlyOn(second, first, before.ID)
 	})
 
 	// A drain of that host moves it back.
@@ -382,7 +382,7 @@ func TestFleet_AMachineKeepsItsNamesAndItsVolumeThroughAnOperatorMoveAndADrainBa
 	})
 	m.must(m.orch("host", "undrain", m.ids[second]), "host undrain")
 	eventually(t, "the drain's clean up leaves the Machine on the first host alone", func() bool {
-		return m.runsOn(first, before.ID) && !m.runsOn(second, before.ID)
+		return m.runsOnlyOn(first, second, before.ID)
 	})
 	t.Logf("naru389-unreachable: the operator move %s, the drain back %s", moved.Round(time.Millisecond), drained.Round(time.Millisecond))
 
@@ -437,7 +437,8 @@ func TestFleet_ACutOffHostsMachineStopsAtTheOperatorsFenceBeforeAnyRebinding(t *
 	var cut int
 	eventually(t, "the operator sees the Machine bound to a host", func() bool { cut = m.boundTo(); return cut != 0 })
 	left := m.other(cut)
-	require.True(t, m.runsOn(cut, id) && !m.runsOn(left, id), "the setup: the Machine runs on its host alone")
+	m.requireRuns(cut, id, true, "the setup: the Machine runs on its host")
+	m.requireRuns(left, id, false, "the setup: the other host runs none")
 
 	// The host's link to the management network goes down; the test host still reaches its API by its
 	// second NIC.
@@ -446,7 +447,7 @@ func TestFleet_ACutOffHostsMachineStopsAtTheOperatorsFenceBeforeAnyRebinding(t *
 		got, err := m.api.Machine(ctx, machineName)
 		return err == nil && got.Status.Phase == machineapi.PhaseUnknown
 	})
-	require.True(t, m.runsOn(cut, id), "the cut-off host still runs the Machine")
+	m.requireRuns(cut, id, true, "the cut-off host still runs the Machine")
 	m.must(m.orch("machine", "move", machineCaller+"/"+machineName), "machine move")
 	for end := time.Now().Add(fenceHold); time.Now().Before(end); time.Sleep(2 * time.Second) {
 		om, ok := m.operatorView()
@@ -455,9 +456,9 @@ func TestFleet_ACutOffHostsMachineStopsAtTheOperatorsFenceBeforeAnyRebinding(t *
 		require.Equal(t, m.ids[cut], om.Binding.Host, "the Machine stays bound to the cut-off host")
 		require.NotNil(t, om.Move, "the operator's move waits")
 		require.Contains(t, []string{orchapi.MoveRequested, orchapi.MoveReserved}, om.Move.Step, "the move does not pass its stop: %+v", om.Move)
-		require.False(t, m.runsOn(left, id), "the other host runs no copy")
+		m.requireRuns(left, id, false, "the other host runs no copy")
 	}
-	require.True(t, m.runsOn(cut, id), "the cut-off host runs the Machine throughout")
+	m.requireRuns(cut, id, true, "the cut-off host runs the Machine throughout")
 
 	// The operator's fence: the host is powered off, and the Machine with it.
 	m.fleet.node(cut).Stop()
@@ -470,7 +471,7 @@ func TestFleet_ACutOffHostsMachineStopsAtTheOperatorsFenceBeforeAnyRebinding(t *
 	m.must(m.orch("machine", "move", machineCaller+"/"+machineName, "--abandon-volumes"), "machine move --abandon-volumes")
 	m.awaitBound(left, "the move binds the Machine to the other host")
 	after := m.awaitRunning("the Machine runs on the other host")
-	assert.True(t, m.runsOn(left, id), "the other host runs it")
+	m.requireRuns(left, id, true, "the other host runs it")
 	assert.Equal(t, id, after.ID)
 	assert.Equal(t, name, after.Status.Address.Name, "at the same stable name")
 	_, err = m.api.ReadFile(ctx, machineName, machineFile)
