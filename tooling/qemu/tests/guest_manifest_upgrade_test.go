@@ -23,7 +23,7 @@ import (
 // the digests it checks are the new image's (ADR 0106). The `guest` upgrade image is the next version's
 // tree on a guest initrd with bytes after its trailer, which `make image-upgrade` builds, so its
 // guest.json names another digest than the image's own. A stored configuration that holds the old
-// digests as text, as one stored by an earlier naructl does, upgrades the same way (ADR 0134).
+// digests as text, as one stored by an earlier naructl does, upgrades the same way (ADR 0135).
 
 // changedGuest is the guest manifest of the `guest` upgrade image, and fails the test when it is the
 // image's own: the cases below would then prove nothing.

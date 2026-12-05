@@ -1,4 +1,4 @@
-# ADR 0134: init writes the booted image's digest wherever a stored file pins one on a guest file, so an upgrade needs no hand-staged pins
+# ADR 0135: init writes the booted image's digest wherever a stored file pins one on a guest file, so an upgrade needs no hand-staged pins
 
 > Status: accepted
 > Date: 2026-12-06
