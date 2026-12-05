@@ -6,11 +6,9 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"log/slog"
@@ -116,8 +114,7 @@ func newFakeOrch(t *testing.T, secret string) *fakeOrch {
 }
 
 func (f *fakeOrch) fingerprint() string {
-	sum := sha256.Sum256(f.ca.Raw)
-	return hex.EncodeToString(sum[:])
+	return orchapi.KeyPin(f.ca)
 }
 
 func (f *fakeOrch) json(w http.ResponseWriter, status int, v any) {
@@ -130,7 +127,8 @@ func (f *fakeOrch) enroll(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&req)
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if req.Key != f.secret || f.spent {
+	proved := orchapi.VerifyProof(req.PublicKey, orchapi.ProofEnroll, req.HostID, r.Header.Get(orchapi.HeaderTime), r.Header.Get(orchapi.HeaderSignature), time.Now()) == nil
+	if req.Key != f.secret || f.spent || !proved {
 		f.refusals++
 		f.json(w, http.StatusForbidden, orchapi.Error{Message: "enrollment key refused"})
 		return
@@ -150,7 +148,7 @@ func (f *fakeOrch) enroll(w http.ResponseWriter, r *http.Request) {
 func (f *fakeOrch) poll(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if err := orchapi.VerifyProof(f.pub, f.hostID, r.Header.Get(orchapi.HeaderTime), r.Header.Get(orchapi.HeaderSignature), time.Now()); err != nil {
+	if err := orchapi.VerifyProof(f.pub, orchapi.ProofPoll, f.hostID, r.Header.Get(orchapi.HeaderTime), r.Header.Get(orchapi.HeaderSignature), time.Now()); err != nil {
 		f.json(w, http.StatusBadRequest, orchapi.Error{Message: err.Error()})
 		return
 	}

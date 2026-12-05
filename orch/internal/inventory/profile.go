@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
+	"sync"
 
 	"github.com/garamsh/naru/lib/identity"
 	"github.com/garamsh/naru/lib/layout"
@@ -21,7 +23,7 @@ func (s *service) Profile(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	p, err := parseStored(b)
+	p, err := storedProfile(b)
 	if err != nil {
 		return nil, err
 	}
@@ -153,7 +155,7 @@ func meshPoolOf(raw []byte) (netip.Prefix, error) {
 	if raw == nil {
 		return netip.Prefix{}, nil
 	}
-	p, err := parseStored(raw)
+	p, err := storedProfile(raw)
 	if err != nil {
 		return netip.Prefix{}, err
 	}
@@ -161,6 +163,26 @@ func meshPoolOf(raw []byte) (netip.Prefix, error) {
 		return netip.Prefix{}, nil
 	}
 	return *p.MeshPool, nil
+}
+
+// ignoredAPIClientCA keeps the warning of storedProfile to one a process: every reconcile pass
+// reads the profile.
+var ignoredAPIClientCA sync.Once
+
+// storedProfile reads the profile the store holds, as everything but a write and an admission does:
+// without the retired fields.
+func storedProfile(raw []byte) (layout.HostProfile, error) {
+	p, ignored, err := layout.ParseStoredHostProfile(withoutRetired(raw))
+	if err != nil {
+		return p, unreadable(err)
+	}
+	if ignored {
+		ignoredAPIClientCA.Do(func() {
+			slog.Warn("the stored host profile's apiClientCA is ignored; set the profile again without it, " +
+				"since no host is admitted from it until then")
+		})
+	}
+	return p, nil
 }
 
 // nextMeshAddress picks a host's mesh address from the pool, as a /32, given the addresses claimed.
