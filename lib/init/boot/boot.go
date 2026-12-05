@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"strings"
 
 	"github.com/garamsh/naru/lib/init/config"
 	"github.com/garamsh/naru/lib/init/netcfg"
@@ -186,7 +187,7 @@ func run(host Host, services Services, configs Configs, api API, log *slog.Logge
 func bootSeeded(host Host, configs Configs, userData, networkConfig []byte, log *slog.Logger) (store.Stored, netcfg.Applied, error) {
 	base, err := config.Parse(userData)
 	if err != nil {
-		return store.Stored{}, netcfg.Applied{}, fmt.Errorf("invalid configuration: %w", err)
+		return store.Stored{}, netcfg.Applied{}, fmt.Errorf("invalid configuration: %w%s", err, retiredSeedHint(err))
 	}
 	network, err := netcfg.Parse(networkConfig)
 	if err != nil {
@@ -213,6 +214,17 @@ func bootSeeded(host Host, configs Configs, userData, networkConfig []byte, log 
 		log.Error("store the network-config of the seed; a boot with no seed will not have it", "err", err)
 	}
 	return effective, applied, nil
+}
+
+// retiredSeedHint returns what to do about a seed whose refused fields are ones ADR 0114 retired,
+// a service's controlPlane and keptPair among them, and nothing for any other refusal.
+func retiredSeedHint(err error) string {
+	for _, f := range config.Fields(err) {
+		if strings.HasSuffix(f, ".controlPlane") || strings.HasSuffix(f, ".keptPair") {
+			return "\nthis seed is from before ADR 0114: remove the seed (the host then boots from its stored configuration, if one was applied) or regenerate it with naructl gen node"
+		}
+	}
+	return ""
 }
 
 // bootStored runs a Node with no seed: it mounts the data disk by its default label and mount

@@ -409,6 +409,29 @@ func TestRun_RefusesAnInvalidConfigurationAndStartsNothing(t *testing.T) {
 	assert.Equal(t, []string{"read", "mount"}, r.calls, "no network is brought up and no service started; the mount is maintenance mode's, to read the stored anchor")
 }
 
+func TestRun_ARefusedSeedFromBeforeADR0114SaysWhatToDo(t *testing.T) {
+	const hint = "this seed is from before ADR 0114: remove the seed"
+	for name, c := range map[string]struct{ old, new, field string }{
+		"a control plane":         {"controlPlane: false", "controlPlane: true", "spec.controlPlane"},
+		"a control-plane service": {"binary: /usr/bin/mvmd\n", "binary: /usr/bin/mvmd\n      controlPlane: true\n", "spec.services[0].controlPlane"},
+		"a kept pair":             {"binary: /usr/bin/mvmd\n", "binary: /usr/bin/mvmd\n      keptPair: {file: /a, organization: o}\n", "spec.services[0].keptPair"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := run(&recorder{raw: replace(t, validConfig, c.old, c.new)})
+
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), c.field)
+			assert.Contains(t, err.Error(), hint)
+			assert.Contains(t, err.Error(), "naructl gen node")
+		})
+	}
+
+	// The control: a refusal for anything else carries no hint.
+	err := run(&recorder{raw: replace(t, validConfig, "binary: /usr/bin/mvmd", "binary: mvmd")})
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), hint)
+}
+
 func TestRun_RefusesAMalformedNetworkConfigAndStartsNothing(t *testing.T) {
 	// The control is the valid network-config above: it brings the network up.
 	r := &recorder{raw: validConfig, network: replace(t, validNetwork, "type: static", "type: dhcp4")}
