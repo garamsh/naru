@@ -20,10 +20,10 @@ It prints the `version`, the boot ID, the `slot` (`trial` from a trial boot unti
 
 ## A host installed before ADR 0114
 
-A seed written before [ADR 0114](../architecture/adr/0114-naru-runs-no-kubernetes-or-gaon-and-their-layouts-programs-images-tests-and-documents-are-removed.md) may carry `spec.controlPlane: true` or other retired fields, which a later release refuses, so the trial boot rolls back. Before sending the bundle, remove the seed drive or regenerate the seed.
+A seed written before [ADR 0114](../architecture/adr/0114-naru-runs-no-kubernetes-or-gaon-and-their-layouts-programs-images-tests-and-documents-are-removed.md) may carry `spec.controlPlane: true` or other retired fields, which a later release refuses, so the trial boot rolls back. Before sending the bundle, remove the seed drive, delete those fields from it, or regenerate it. A refused seed's boot log names the fields to delete.
 
 - Remove it only when `naructl get config <caller>` shows a revision of 1 or more whose configuration has no `controlPlane: true`: with no seed the host boots its stored configuration, and a host with no apply has none.
-- Otherwise regenerate it with `naructl gen node`. A changed seed discards the stored configuration, so carry what was applied into the new one.
+- Otherwise delete the fields (`spec.controlPlane`, a service's `controlPlane` and `keptPair`, `spec.node`, `spec.network.bridgeNetfilter`; `controlPlane: false` may stay) or regenerate it with `naructl gen node`. A changed seed discards the stored configuration, so carry what was applied into the new one.
 
 ## 2. Send the bundle
 
