@@ -77,7 +77,7 @@ func TestParse_RefusesAPairOrAnAuthorityGivenByHandOnANodeWhoseSignerIssuesItsPa
 func TestParse_ANodeAPIWithNoPairNeedsASignerThatIssuesTheNodeOne(t *testing.T) {
 	doc := signerNodeDoc(t)
 	for name, c := range map[string]struct{ from, to, field string }{
-		"no nodeNames":           {"    nodeNames: [192.168.0.40]\n", "", "spec.api.clientCA"},
+		"no nodeNames": {"    nodeNames: [192.168.0.40]\n", "", "spec.api.clientCA"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			changed := strings.Replace(doc, c.from, c.to, 1)
