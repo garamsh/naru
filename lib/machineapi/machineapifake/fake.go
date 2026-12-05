@@ -556,9 +556,6 @@ func (f *Fake) putAlias(caller, hostname string, r machineapi.AliasRequest) (mac
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	held := f.aliases[hostname]
-	if held != nil && held.caller != caller {
-		return machineapi.Alias{}, false, refuse(http.StatusConflict, machineapi.CodeAliasTaken, "another caller holds %s", hostname)
-	}
 	_, mc, err := f.owned(caller, r.Machine)
 	if err != nil || mc.m.Status.Phase == machineapi.PhaseDeleting {
 		return machineapi.Alias{}, false, refuse(http.StatusUnprocessableEntity, machineapi.CodeMachineNotFound, "no Machine %s", r.Machine)
@@ -578,6 +575,9 @@ func (f *Fake) putAlias(caller, hostname string, r machineapi.AliasRequest) (mac
 	}
 	if others >= maxAliasesPerMachine {
 		return machineapi.Alias{}, false, refuse(http.StatusUnprocessableEntity, machineapi.CodeInvalid, "the Machine %s has %d aliases, the most it holds", r.Machine, others)
+	}
+	if held != nil && held.caller != caller {
+		return machineapi.Alias{}, false, refuse(http.StatusConflict, machineapi.CodeAliasTaken, "another caller holds %s", hostname)
 	}
 	if held != nil {
 		if held.req != r {

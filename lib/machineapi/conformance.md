@@ -38,11 +38,11 @@ A scenario is the exported function of that name in `lib/machineapi/machineapite
 | MA-30 | A snapshot's phases; a client reads an unknown one as `unknown` | `Snapshots` (`ready`) | `failed`, the client's rule |
 | MA-31 | A create's phase is `pending` | `Create`, `Events` | None found |
 | MA-32 | The Machine's phases | `StartStop`, `Delete`, `Events` | `moving`, `failed`, `lost`, `unknown`, the client's rule |
-| MA-33 | `reason` names no figure of capacity | none | All of it |
+| MA-33 | `reason` names no figure of capacity | none | All of it: a reason is free text and the API answers no figure of the fleet's capacity to compare it with |
 | MA-34 | `address` is the stable name, never the private address | `Create` | That a move keeps it |
 | MA-35 | `generation` and `observedGeneration` | `Create`, `StartStop` (`generation`) | `observedGeneration` |
 | MA-36 | No host field; a silent host shows `unknown` | `NoHost` (no field of a running Machine, its status or its address is named for a host) | A silent host: `Config` has no hook that stops a server's host answering, and the API has no operation that does |
-| MA-37 | A `lost` Machine | none | All of it |
+| MA-37 | A `lost` Machine | none | All of it: a Machine is `lost` only after an operator abandons its host, which the API has no operation and `Config` no hook for |
 | MA-38 | The capabilities a Machine reports | `Create`, `Info` (`volumes`, `cold`) | `gpu`; `resize`, which orch does not report: not built |
 | MA-39 | A call the capabilities exclude is 409 | none | All of it: release 1 has no operation a capability excludes |
 | MA-40 | The form of a renewal's `signed` | `Credentials` (the client's signing renews) | An Ed25519 key, the exact bytes signed beyond what the client sends; `lib/machineapi/signedrequest` tests an envelope built by hand |

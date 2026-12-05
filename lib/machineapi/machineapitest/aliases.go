@@ -53,7 +53,8 @@ func Aliases(t *testing.T, c Config) {
 	assert.False(t, created, "answers 200")
 	_, _, err = put(c.Other, host, theirs, "")
 	refused(t, err, http.StatusConflict, machineapi.CodeAliasTaken, "another caller's hostname")
-	_, created, err = put(c.Other, unique("alias")+"."+c.SharedAliasDomain, theirs, "")
+	othersHost := unique("alias") + "." + c.SharedAliasDomain
+	_, created, err = put(c.Other, othersHost, theirs, "")
 	require.NoError(t, err, "the other caller's own hostname")
 	assert.True(t, created)
 
@@ -105,6 +106,8 @@ func Aliases(t *testing.T, c Config) {
 	}
 	_, _, err = put(c.Caller, unique("alias")+"."+c.SharedAliasDomain, full, "")
 	refused(t, err, http.StatusUnprocessableEntity, machineapi.CodeInvalid, "an alias above the Machine's limit")
+	_, _, err = put(c.Caller, othersHost, full, "")
+	refused(t, err, http.StatusUnprocessableEntity, machineapi.CodeInvalid, "the limit is judged before who holds the hostname")
 	_, created, err = put(c.Caller, held[maxAliases-1], full, "")
 	require.NoError(t, err, "a repeat of an alias the full Machine holds")
 	assert.False(t, created)
