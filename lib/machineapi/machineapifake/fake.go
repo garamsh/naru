@@ -174,14 +174,21 @@ func (f *Fake) address(id string) machineapi.Address {
 
 // capabilities are what v1alpha1's implementation offers every Machine (ADR 0108 item 8).
 func capabilities(s machineapi.Spec) machineapi.Capabilities {
-	c := machineapi.Capabilities{Snapshot: []machineapi.SnapshotKind{machineapi.SnapshotVolumes}, Move: []machineapi.MoveKind{machineapi.MoveCold}}
+	c := offered()
 	if s.Shape.GPU != nil {
 		g := *s.Shape.GPU
-		c.GPU = &g
-	} else {
-		c.Resize = []machineapi.ResizeKind{machineapi.ResizeCPU, machineapi.ResizeMemory}
+		c.GPU, c.Resize = &g, nil
 	}
 	return c
+}
+
+// offered are the capabilities the Fake's Machines can report.
+func offered() machineapi.Capabilities {
+	return machineapi.Capabilities{
+		Snapshot: []machineapi.SnapshotKind{machineapi.SnapshotVolumes},
+		Move:     []machineapi.MoveKind{machineapi.MoveCold},
+		Resize:   []machineapi.ResizeKind{machineapi.ResizeCPU, machineapi.ResizeMemory},
+	}
 }
 
 // settleAfter has the Machine id reach the phase its desired state asks for after the latency.
