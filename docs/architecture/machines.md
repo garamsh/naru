@@ -28,7 +28,7 @@ The API's types, client, conformance test and in-memory implementation are built
 
   | Resource | Named by | Holds |
   | --- | --- | --- |
-  | Machine | the caller (a DNS label), plus an `id` orch gives (16 random lowercase hexadecimal digits) that never changes | spec: image digest, `cpu`, `memoryBytes`, `rootDiskBytes`, `volumes` (`name`, `sizeBytes`, `mountPath`), `command`, `args`, `env`, `user`, `workingDir`, `files`, `services`, egress `networkPolicy`, `shape` (`region`, `labels`, `gpu`), `state` (`running` or `stopped`); status (below) |
+  | Machine | the caller (a DNS label), plus an `id` orch gives (16 random lowercase hexadecimal digits) that never changes | spec: image digest, `cpu`, `memoryBytes`, `rootDiskBytes`, `volumes` (`name`, `sizeBytes`, `mountPath`), `command`, `args`, `env`, `user`, `workingDir`, `files`, `services` (each may be `callerOnly`: reached through the proxy only with the creating caller's certificate, [proxy.md](./proxy.md)), egress `networkPolicy`, `shape` (`region`, `labels`, `gpu`), `state` (`running` or `stopped`); status (below) |
   | Snapshot | the caller, unique within the caller | the Machine's volumes (mvmd disk snapshots) and its spec. No memory: it is consistent when taken stopped and crash-consistent when taken running. It outlives its Machine until the caller deletes it, and stays on the host it was taken on, where a restore is placed. |
   | Alias | its hostname | a use's own name for one of its Machines (ADR 0112) |
 
