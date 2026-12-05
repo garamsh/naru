@@ -84,6 +84,8 @@ func Run(t *testing.T, c Config) {
 		{"Credentials", Credentials},
 		{"UnknownField", UnknownField},
 		{"NoHost", NoHost},
+		{"UnknownEnum", UnknownEnum},
+		{"UnknownPath", UnknownPath},
 	} {
 		t.Run(s.name, func(t *testing.T) { s.run(t, c) })
 	}

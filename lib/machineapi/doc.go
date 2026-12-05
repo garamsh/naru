@@ -14,7 +14,7 @@
 //     state after a failure, is a new version.
 //   - Each addition is a new spec release, SpecRelease, which a server answers at GET .../info
 //     with its capabilities. A caller uses an element a later release added only against a server
-//     of that release or a later one (ADR 0133).
+//     of that release or a later one (ADR 0134).
 //   - An element is deprecated in a spec release, which marks it with a "Deprecated:" comment and
 //     "deprecated: true" in openapi.yaml, naming the release and the replacement. It works as
 //     before for as long as the version is served, and is retired only by a new version.

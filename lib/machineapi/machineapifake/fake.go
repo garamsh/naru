@@ -538,6 +538,9 @@ func (f *Fake) deleteSnapshot(caller, name string) error {
 	return nil
 }
 
+// maxAliasesPerMachine is the most aliases a Machine holds (MA-42).
+const maxAliasesPerMachine = 64
+
 func (f *Fake) putAlias(caller, hostname string, r machineapi.AliasRequest) (machineapi.Alias, bool, error) {
 	if err := machineapi.CheckAliasHostname(hostname, f.o.Zone); err != nil {
 		return machineapi.Alias{}, false, refuse(http.StatusUnprocessableEntity, machineapi.CodeInvalid, "%v", err)
@@ -566,6 +569,15 @@ func (f *Fake) putAlias(caller, hostname string, r machineapi.AliasRequest) (mac
 	}
 	if !slices.ContainsFunc(svc, func(s machineapi.Service) bool { return s.Name == read.Service }) {
 		return machineapi.Alias{}, false, refuse(http.StatusUnprocessableEntity, machineapi.CodeInvalid, "service: the Machine %s has no service %q", r.Machine, read.Service)
+	}
+	others := 0
+	for h, al := range f.aliases {
+		if h != hostname && al.caller == caller && al.req.Machine == r.Machine {
+			others++
+		}
+	}
+	if others >= maxAliasesPerMachine {
+		return machineapi.Alias{}, false, refuse(http.StatusUnprocessableEntity, machineapi.CodeInvalid, "the Machine %s has %d aliases, the most it holds", r.Machine, others)
 	}
 	if held != nil {
 		if held.req != r {

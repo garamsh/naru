@@ -7,7 +7,10 @@ info:
     and mapped to their checks in conformance.md. A server refuses a request field it does not name; a
     client ignores one in an answer. A later release may add a value to an enumeration
     (x-extensible-enum), which a client does not refuse (MA-41). A JSON request body is at most 4 MiB (4194304
-    bytes). The rules a schema cannot state are in MA-26.
+    bytes). An operation but register without a client certificate is 403 forbidden, and an unknown path
+    404 not-found (MA-43). A server with no usable revocation list, or a write to a full database, is 503
+    unavailable (MA-44). info answers the release of the member asked (MA-49). The rules a schema cannot
+    state are in MA-26.
 servers:
 - url: https://{member}/machines/v1alpha1
   variables:
@@ -90,6 +93,8 @@ paths:
     delete:
       operationId: deleteMachine
       summary: Delete a Machine and its volumes
+      description: Of a Machine being deleted it is 202 again; start, stop, a create under its name and a new
+        snapshot are 409 deleting (MA-47).
       responses:
         '202':
           description: Accepted
@@ -216,6 +221,7 @@ paths:
     get:
       operationId: listEvents
       summary: Changes after a cursor
+      description: With no since, every event the log still keeps, never 410 (MA-48).
       parameters:
       - name: since
         in: query
@@ -255,6 +261,7 @@ paths:
     put:
       operationId: putSnapshot
       summary: Snapshot a Machine's volumes
+      description: Of a Machine the caller does not have it is 422 machine-not-found (MA-46).
       requestBody:
         required: true
         content:
@@ -308,6 +315,7 @@ paths:
     put:
       operationId: putAlias
       summary: Publish a hostname for a Machine
+      description: A Machine holds at most 64 aliases; one more is 422 invalid (MA-42).
       requestBody:
         required: true
         content:

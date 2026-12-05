@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -71,6 +72,41 @@ func NoHost(t *testing.T, c Config) {
 			assert.NotContains(t, strings.ToLower(field), "host", "a field of %s", answer)
 		}
 	}
+}
+
+// UnknownEnum checks that a create holding a value of an enumeration the version does not name is
+// 422 invalid and makes nothing: a state, a service's protocol and proxy protocol, and an egress
+// rule's protocol.
+func UnknownEnum(t *testing.T, c Config) {
+	c = c.check(t)
+	const unknown = "conformance-unknown"
+	for what, change := range map[string]func(*machineapi.Spec){
+		"state":                func(s *machineapi.Spec) { s.State = unknown },
+		"a service's protocol": func(s *machineapi.Spec) { s.Services[0].Protocol = unknown },
+		"a proxy protocol":     func(s *machineapi.Spec) { s.Services[0].ProxyProtocol = unknown },
+		"an egress rule's proto": func(s *machineapi.Spec) {
+			s.NetworkPolicy.Egress = []machineapi.Rule{{Prefix: "192.0.2.0/24", Protocol: unknown}}
+		},
+	} {
+		spec, name := c.Spec, unique("enum")
+		spec.Services = slices.Clone(spec.Services)
+		change(&spec)
+		t.Cleanup(func() { _ = c.Caller.DeleteMachine(context.Background(), name) })
+		_, _, err := c.Caller.CreateMachine(t.Context(), name, spec)
+		refused(t, err, http.StatusUnprocessableEntity, machineapi.CodeInvalid, "an unknown value of "+what)
+		_, err = c.Caller.Machine(t.Context(), name)
+		refused(t, err, http.StatusNotFound, machineapi.CodeNotFound, "the refused create made nothing")
+	}
+}
+
+// UnknownPath checks that a path the API does not serve is 404 not-found to a caller.
+func UnknownPath(t *testing.T, c Config) {
+	c = c.check(t)
+	status, answer := c.send(t, http.MethodGet, "conformance-unknown", nil)
+	var refusal machineapi.ErrorBody
+	require.NoError(t, json.Unmarshal(answer, &refusal), "%s", answer)
+	assert.Equal(t, http.StatusNotFound, status, "%s", answer)
+	assert.Equal(t, machineapi.CodeNotFound, refusal.Code)
 }
 
 // send sends body, when not nil, as the caller's JSON request of path, and returns the answer.

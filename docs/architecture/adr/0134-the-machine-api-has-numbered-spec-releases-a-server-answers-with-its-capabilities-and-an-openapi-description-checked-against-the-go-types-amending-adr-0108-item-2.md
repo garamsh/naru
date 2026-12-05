@@ -1,4 +1,4 @@
-# ADR 0133: the Machine API has numbered spec releases a server answers with its capabilities, and an OpenAPI description checked against the Go types, amending ADR 0108 item 2
+# ADR 0134: the Machine API has numbered spec releases a server answers with its capabilities, and an OpenAPI description checked against the Go types, amending ADR 0108 item 2
 
 > Status: accepted
 > Date: 2026-12-05

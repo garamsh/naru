@@ -25,7 +25,7 @@ A scenario is the exported function of that name in `lib/machineapi/machineapite
 | MA-17 | Exec | `RunningOnly` (exit 0, stdout, the timeout's bound) | `signal`, `timedOut`, exit 127, output above 16 MiB, `env`, `user`, `workingDir` |
 | MA-18 | One guest file, whole, at most 16 MiB, running only; a read follows links, a write follows none and creates missing directories | `RunningOnly`, `Secrets`, `FileWrites` | A path under `/proc`, `/sys`, `/dev` or `/run/mvmd`, a path not absolute, a FIFO, socket or device, the made directories' mode and owner, that they stay after a failed write |
 | MA-19 | Events after a cursor | `Events`, `CursorExpired` | The 20000-event and 7-day bounds |
-| MA-20 | Aliases, as ADR 0112 | `Aliases`, `Isolation` | A delete of the caller's own alias answered 204 and gone, routing |
+| MA-20 | Aliases, as ADR 0112 | `Aliases`, `Isolation` | The status 204 of a delete, routing |
 | MA-21 | `register` and its rate limit | `Credentials` | 429 `rate-limited` |
 | MA-22 | `renew` and its refusals | `Credentials` | A revoked or expired certificate, a revoked caller |
 | MA-23 | Exec and files on a Machine that does not run, or a host that does not answer | `RunningOnly` | A Machine that stops during the call, 503 `unavailable` |
@@ -41,11 +41,27 @@ A scenario is the exported function of that name in `lib/machineapi/machineapite
 | MA-33 | `reason` names no figure of capacity | none | All of it |
 | MA-34 | `address` is the stable name, never the private address | `Create` | That a move keeps it |
 | MA-35 | `generation` and `observedGeneration` | `Create`, `StartStop` (`generation`) | `observedGeneration` |
-| MA-36 | No host field; a silent host shows `unknown` | `NoHost` (no field of a running Machine, its status or its address is named for a host) | A silent host: no hook silences one |
+| MA-36 | No host field; a silent host shows `unknown` | `NoHost` (no field of a running Machine, its status or its address is named for a host) | A silent host: `Config` has no hook that stops a server's host answering, and the API has no operation that does |
 | MA-37 | A `lost` Machine | none | All of it |
-| MA-38 | The capabilities a Machine reports | `Create`, `Info` (`volumes`, `cold`) | `resize`, `gpu` |
+| MA-38 | The capabilities a Machine reports | `Create`, `Info` (`volumes`, `cold`) | `gpu`; `resize`, which orch does not report: not built |
 | MA-39 | A call the capabilities exclude is 409 | none | All of it: release 1 has no operation a capability excludes |
 | MA-40 | The form of a renewal's `signed` | `Credentials` (the client's signing renews) | An Ed25519 key, the exact bytes signed beyond what the client sends; `lib/machineapi/signedrequest` tests an envelope built by hand |
-| MA-41 | Open enums: a client takes a value it does not know; a server refuses one in a request | none | All of it by a scenario: the client sends no unknown value |
+| MA-41 | Open enums: a client takes a value it does not know; a server refuses one in a request | `UnknownEnum` (the server's refusal of a `state`, a service `protocol` and `proxyProtocol`, and an egress `protocol`) | The client's taking of an unknown value in an answer: a server of release 1 sends none, and `Config` has no hook that makes one send it |
+| MA-42 | At most 64 aliases a Machine | `Aliases` | None found |
+| MA-43 | No client certificate is 403; an unknown path is 404 | `UnknownPath`, `Credentials` | An unknown path with no client certificate |
+| MA-44 | 503 without a usable revocation list or with a full database | none | All of it: `Config` has no hook that takes the list away or fills the database |
+| MA-45 | The 204 answers; a deleted snapshot's name is free | `Snapshots` (the name taken again), `Aliases`, `FileWrites` (that they succeed) | The status 204 and the empty body |
+| MA-46 | `machine-not-found` for a snapshot or an alias of no Machine | `Aliases`, `Snapshots` | An alias of a Machine being deleted |
+| MA-47 | Calls on a Machine being deleted | `Delete` (a create) | Start, stop, a snapshot, a second delete, exec and files: a deletion can end before the call arrives |
+| MA-48 | Events with no `since` | `Events` | That it is not 410 after the log has dropped events |
+| MA-49 | The release is the answering member's | none | All of it: it needs members of two releases, and release 1 is the first |
 
 The client's own rules (an unknown phase, capability, field or code) are tested in `lib/machineapi`, not by a scenario, since a scenario drives a server.
+
+## What an implementation supplies
+
+`Config` in `lib/machineapi/machineapitest` is what the scenarios need beside the API, and its fields' comments say what each is. Three of them are for what the Go client cannot do, which an implementation outside this repository supplies as the fake and orch do (garamsh/naru#511):
+
+- `HTTP`: an HTTP client that presents `Caller`'s certificate, for the requests the Go client cannot send (`UnknownField`, `NoHost`, `UnknownPath`).
+- `URL`: the base URL of the server `HTTP` reaches.
+- `Symlink`: makes a symbolic link in a Machine's guest, which the API has no operation for (`FileWrites`).
