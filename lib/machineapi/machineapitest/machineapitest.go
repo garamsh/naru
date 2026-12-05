@@ -63,6 +63,7 @@ func Run(t *testing.T, c Config) {
 		name string
 		run  func(*testing.T, Config)
 	}{
+		{"Info", Info},
 		{"Create", Create},
 		{"StartStop", StartStop},
 		{"Delete", Delete},

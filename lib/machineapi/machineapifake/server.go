@@ -19,6 +19,9 @@ const maxBody = 4 << 20
 func (f *Fake) routes() {
 	m := http.NewServeMux()
 	p := machineapi.PathPrefix
+	m.HandleFunc("GET "+p+"info", f.handle(func(string, *http.Request) (int, any, error) {
+		return http.StatusOK, machineapi.Info{Version: machineapi.Version, SpecRelease: machineapi.SpecRelease, Capabilities: offered()}, nil
+	}))
 	m.HandleFunc("PUT "+p+"machines/{name}", f.handle(func(c string, r *http.Request) (int, any, error) {
 		var spec machineapi.Spec
 		if err := decode(r, &spec); err != nil {
