@@ -39,7 +39,7 @@ type Source interface {
 type Hosts interface {
 	// Proxies probes the admitted hosts.
 	Proxies(ctx context.Context) (Probe, error)
-	// Admitted are the IDs of every admitted host, answering or not.
+	// Admitted are the IDs of every admitted host that is not abandoned, answering or not.
 	Admitted(ctx context.Context) ([]string, error)
 	// Push puts the table to the host, and returns the revision its proxy has loaded.
 	Push(ctx context.Context, host string, t hostapi.RoutesRequest) (int64, error)
