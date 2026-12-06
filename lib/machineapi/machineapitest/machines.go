@@ -155,6 +155,11 @@ func Events(t *testing.T, c Config) {
 
 	_, err = c.Caller.Events(ctx, "not-a-cursor")
 	refused(t, err, http.StatusBadRequest, machineapi.CodeInvalid, "a cursor the log never gave")
+
+	whole := of(t, c.Caller, "", m.ID)
+	require.NotEmpty(t, whole.Events, "events with no cursor are the whole log")
+	assert.Equal(t, machineapi.PhasePending, whole.Events[0].Status.Phase, "from the create")
+	assert.Equal(t, machineapi.EventDeleted, last(whole).Type, "to the end")
 }
 
 // of returns the events after since of the Machine id, with the page's cursor.
@@ -330,4 +335,18 @@ func CursorExpired(t *testing.T, c Config) {
 	require.NoError(t, err)
 	_, err = c.Caller.Events(ctx, after.Cursor)
 	require.NoError(t, err, "the cursor of a list taken after is served")
+}
+
+// CallerOnly checks that a service's callerOnly is read back as given.
+func CallerOnly(t *testing.T, c Config) {
+	c = c.check(t)
+	spec := c.Spec
+	spec.Services = slices.Clone(spec.Services)
+	spec.Services[0].CallerOnly = true
+	name := unique("calleronly")
+	create(t, c.Caller, name, spec)
+	m, err := c.Caller.Machine(t.Context(), name)
+	require.NoError(t, err)
+	require.Len(t, m.Spec.Services, len(spec.Services))
+	assert.True(t, m.Spec.Services[0].CallerOnly, "callerOnly of %s", m.Spec.Services[0].Name)
 }

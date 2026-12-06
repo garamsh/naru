@@ -22,7 +22,7 @@ Not taken: a bearer token checked by the proxy, which a `tcp` service cannot car
 
 ## Consequences
 
-A client of a caller-only service presents its caller certificate, so a browser or a library that cannot is refused. A revocation takes effect at the proxy with the next push, and a proxy cut off from orch keeps its last list until its table expires. An orch that does not know `callerOnly` refuses it in a request, but reads a Machine already stored with it as open, so it is set only once every orch member runs a release with it, and a rollback below that release reopens the services that have it.
+A client of a caller-only service presents its caller certificate, so a browser or a library that cannot is refused. A revocation takes effect at the proxy with the next push, and a proxy cut off from orch keeps its last list until its table expires. An orch that does not know `callerOnly` refuses it in a request, but reads a Machine already stored with it as open and drops the field from a record it rewrites, so it is set only once every orch member runs a release with it, and a rollback below that release reopens the services that have it. The Machine API takes the field as spec release 2.
 
 ## Signs the decision was wrong
 

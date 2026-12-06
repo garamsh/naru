@@ -55,6 +55,10 @@ type Config struct {
 	// replacing whatever path held, as code running in the guest would: an exec of "ln -sfn" in a
 	// guest that has ln.
 	Symlink func(t *testing.T, machine, path, target string)
+	// HTTP presents Caller's certificate to the implementation at URL, its https base URL, for
+	// the scenarios that send a request or read an answer the client cannot.
+	HTTP *http.Client
+	URL  string
 }
 
 // Run runs every scenario against the implementation c reaches.
@@ -63,7 +67,9 @@ func Run(t *testing.T, c Config) {
 		name string
 		run  func(*testing.T, Config)
 	}{
+		{"Info", Info},
 		{"Create", Create},
+		{"CallerOnly", CallerOnly},
 		{"StartStop", StartStop},
 		{"Delete", Delete},
 		{"Snapshots", Snapshots},
@@ -77,6 +83,10 @@ func Run(t *testing.T, c Config) {
 		{"FileWrites", FileWrites},
 		{"Aliases", Aliases},
 		{"Credentials", Credentials},
+		{"UnknownField", UnknownField},
+		{"NoHost", NoHost},
+		{"UnknownEnum", UnknownEnum},
+		{"UnknownPath", UnknownPath},
 	} {
 		t.Run(s.name, func(t *testing.T) { s.run(t, c) })
 	}
