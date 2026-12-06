@@ -1,4 +1,4 @@
-# ADR 0140: a member that joins empty catches up with no backend quota and is defragmented and restarted before it serves
+# ADR 0141: a member that joins empty catches up with no backend quota and is defragmented and restarted before it serves
 
 > Status: accepted
 > Date: 2026-12-06
