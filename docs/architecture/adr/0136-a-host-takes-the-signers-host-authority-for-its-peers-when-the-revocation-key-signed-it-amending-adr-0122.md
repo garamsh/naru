@@ -33,7 +33,7 @@ Drafted for garamsh/naru#507. It amends [ADR 0122](./0122-a-host-renews-its-cert
 ## Consequences
 
 - The revocation key now vouches for an authority. Its holder is the signer, which holds every authority's key, so it gains nothing.
-- A host with no `spec.host.revocationPublicKey` takes no authority, and still needs it appended by hand.
+- A host with no `spec.host.revocationPublicKey` takes no authority until a merge patch gives it the key (`naructl apply --mode reboot`), which works on a running host, a signer host included, because it touches no file the Node API reads. A host without `spec.host.orch` runs no agent and is no peer orch lists, so no volume is copied to or from it.
 - Orch drops a field it does not know, so orch and the signer are upgraded before the hosts take it.
 - A rotation moves the host API to the new pair. The Node API of a host that serves its offline pair there keeps it.
 
