@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
+	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 	clientv3 "go.etcd.io/etcd/client/v3"
 
 	"github.com/garamsh/naru/lib/orchapi"
@@ -66,11 +68,21 @@ func housekeep(ctx context.Context, log *slog.Logger, o *orchd.Orchd, quota int6
 // heldTimeout bounds the question whether a member leads, which an etcd without a quorum never answers.
 const heldTimeout = 10 * time.Second
 
+// noQuorum reports whether err is how etcd answers a linearizable read it has no quorum for.
+func noQuorum(err error) bool {
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, rpctypes.ErrTimeout) || errors.Is(err, rpctypes.ErrNoLeader)
+}
+
 // unledPass runs h's Unled when no member leads.
 func unledPass(ctx context.Context, h *member.Housekeeper, cl *clientv3.Client) error {
 	hctx, cancel := context.WithTimeout(ctx, heldTimeout)
 	held, err := leader.Held(hctx, cl)
 	cancel()
+	// The election loop reports a lost quorum too, and nothing here can act without one.
+	if noQuorum(err) {
+		h.Log.Warn("no etcd quorum, so no housekeeping without a leader", "err", err.Error())
+		return nil
+	}
 	if err != nil {
 		return err
 	}
