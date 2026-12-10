@@ -29,7 +29,7 @@ Drafted for garamsh/naru#501. It amends item 4 of [ADR 0088](./0088-orch-compact
 
 ## Consequences
 
-- Two members may defragment at once, each itself. Both then answer nothing for the length of the copy, on a cluster that is read-only; no member is reset or removed by it.
+- Nothing orders the members, so every armed member may defragment at once, each itself. Each then answers nothing for the length of its copy, on a cluster that is read-only; no member is reset or removed by it.
 - A member whose live data is half its quota or more stays armed, logs the error that names `etcdQuotaBytes`, and no leader is elected until the quota is raised and the control hosts are rebooted.
 - During an upgrade, a member that runs an earlier build does not free itself; its alarm holds until it is upgraded.
 
