@@ -28,7 +28,7 @@ func (a *Agent) maintain(ctx context.Context) {
 	for {
 		next := a.c.CheckEvery
 		if err := a.Check(ctx); err != nil && ctx.Err() == nil {
-			a.c.Log.Warn("the daily check of the host's certificate and authorities failed", "err", err.Error())
+			a.c.Log.Warn("the check of the host's certificate and authorities failed", "err", err.Error())
 			next = min(next, a.c.RetryEvery)
 		}
 		if !sleep(ctx, next) {
