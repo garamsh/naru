@@ -13,7 +13,7 @@ The entry point for anyone who implements or calls naru's Machine API, `machines
 
 - Run `machineapitest.Run` against your server. It drives the implementation through the client alone; the `Config` it takes is what a scenario needs of the implementation, and its optional hooks (`ExpireLog`, `Symlink`, `Token`) are how a scenario reaches what the API does not expose.
 - `machineapifake` is the in-memory implementation that passes it, the reference implementation that stands as the second beside orch until v1 (ADR 0108 item 2). `machineapifake.Start` serves one over mutual TLS, with registration tokens from `Token` and an `AnonymousClient` to register with.
-- `Spec.Check`, `SameSpec`, `Spec.Redact`, `AliasInZone` and `CheckAliasCertificate` are the rules every implementation applies, defined once here.
+- `Spec.Check`, `SameSpec`, `Spec.Redact`, `CheckAliasHostname` and `CheckAliasCertificate` are the rules every implementation applies, defined once here.
 - The first stable version, v1, needs a second production implementation that passes the conformance test.
 
 ## Call the API
