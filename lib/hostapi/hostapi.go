@@ -39,6 +39,10 @@ type ErrorBody struct {
 	Code string `json:"code,omitempty"`
 }
 
+// CodeAddressTaken is the Code of the 409 to an exposure whose address an ARP probe found another
+// host on the LAN holding.
+const CodeAddressTaken = "address-taken"
+
 // CodeStaleLeader is the Code of the 409 the host answers to a call whose leader token is lower
 // than the highest the host has seen (ADR 0071).
 const CodeStaleLeader = "stale-leader-token"
@@ -139,6 +143,9 @@ type Host struct {
 type ProxyStatus struct {
 	Healthy            bool  `json:"healthy"`
 	RouteMaxAgeSeconds int64 `json:"routeMaxAgeSeconds,omitempty"`
+	// CallerRoutes says the host takes a table with caller-only routes and its proxy enforces
+	// them. Orch leaves them out of the table of a host that does not report it.
+	CallerRoutes bool `json:"callerRoutes,omitempty"`
 }
 
 // DiskSpec is a disk of a microVM, created with it and deleted with it.

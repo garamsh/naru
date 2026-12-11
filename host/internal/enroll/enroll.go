@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
@@ -67,14 +68,21 @@ type Config struct {
 	// none.
 	ClientCAFile string
 	TrustFile    string
+	// PeerFile is where the agent keeps the signer's host authority, which the host trusts for its
+	// peers and its own renewed certificates, once RevocationKey verifies the signer's signature
+	// over it (ADR 0136). Either left empty takes none.
+	PeerFile      string
+	RevocationKey ed25519.PublicKey
 	// CodeEvery, PollEvery and HeartbeatEvery default to 60 s, 5 s and 30 s, and CheckEvery, how
 	// often the host's certificate and its pool of authorities are checked, to a day.
 	CodeEvery      time.Duration
 	PollEvery      time.Duration
 	HeartbeatEvery time.Duration
 	CheckEvery     time.Duration
-	Now            func() time.Time
-	Log            *slog.Logger
+	// RetryEvery, how soon a failed check runs again, defaults to a minute.
+	RetryEvery time.Duration
+	Now        func() time.Time
+	Log        *slog.Logger
 }
 
 // CertPathFor is the certificate path beside a key file: the key's name with .crt.
@@ -114,6 +122,9 @@ func New(c Config) *Agent {
 	}
 	if c.CheckEvery == 0 {
 		c.CheckEvery = 24 * time.Hour
+	}
+	if c.RetryEvery == 0 {
+		c.RetryEvery = time.Minute
 	}
 	if c.Now == nil {
 		c.Now = time.Now
@@ -241,15 +252,9 @@ func loadOrCreateKey(path string) (*ecdsa.PrivateKey, error) {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			return nil, err
 		}
-		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if err != nil {
-			return nil, err
-		}
-		_, err = f.Write(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
-		if cerr := f.Close(); err == nil {
-			err = cerr
-		}
-		if err != nil {
+		// A key cut short by a power loss would fail to parse at every start after, so the file is
+		// replaced whole.
+		if err := atomicfile.Write(path, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600); err != nil {
 			return nil, err
 		}
 		return key, nil

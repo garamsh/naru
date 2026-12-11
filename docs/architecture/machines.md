@@ -18,9 +18,10 @@ The API's types, client, conformance test and in-memory implementation are built
   - **The conformance test** is `lib/machineapi/machineapitest`, run through the client alone.
   - **The second implementation** is the in-memory `lib/machineapi/machineapifake`, while the version is below `v1`.
   - **Compatibility.** Additions (an operation, an optional field, a capability, a phase) keep the version. A removal, a rename or a change of meaning, idempotency or failure state is a new version. Alpha versions are served one at a time. A client reads a value it does not know as MA-41 says.
-  - **Spec releases** ([ADR 0134](./adr/0134-the-machine-api-has-numbered-spec-releases-a-server-answers-with-its-capabilities-and-an-openapi-description-checked-against-the-go-types-amending-adr-0108-item-2.md)). Each addition within the version is a new release, `machineapi.SpecRelease`, now 1. `GET .../info` answers the `version`, the server's `specRelease` and its `capabilities`, every value a Machine of it can report, `gpu` aside. [MA-1] A server of a release before the call answers it 404 `not-found`. A caller uses what a later release added only against a server of that release or later.
+  - **Spec releases** ([ADR 0134](./adr/0134-the-machine-api-has-numbered-spec-releases-a-server-answers-with-its-capabilities-and-an-openapi-description-checked-against-the-go-types-amending-adr-0108-item-2.md)). Each addition within the version is a new release, `machineapi.SpecRelease`, now 2: release 2 added a service's `callerOnly`. `GET .../info` answers the `version`, the server's `specRelease` and its `capabilities`, every value a Machine of it can report, `gpu` aside. [MA-1] A server of a release before the call answers it 404 `not-found`. A caller uses what a later release added only against a server of that release or later.
   - **Deprecation.** A release that deprecates an element marks it in the types and in `openapi.yaml`, naming itself and the replacement. The element works as before while the version is served, and only a new version retires it. [MA-2]
   - **`v1`** needs a second production implementation ([ADR 0108](./adr/0108-orch-serves-a-versioned-machine-api-that-names-machines-and-never-hosts-to-callers-holding-a-signer-issued-caller-certificate.md) item 2).
+  - **The second production implementation is decided, not built** ([ADR 0146](./adr/0146-naru-hostd-serves-the-machine-api-itself-in-single-host-mode-with-its-records-in-a-file-and-its-callers-certificates-from-the-hosts-signer.md)): `naru-hostd` in single-host mode serves `machines/v1alpha1` for its own host, with no orch and no etcd, its records in a file, its callers' certificates from the host's signer, and its Machines reporting no `move`. Spec release 3 makes `move` the kinds the implementation can make, none for one host, when it is built.
 - **Served by every orch member** over HTTPS with mutual TLS 1.3, on `--machine-api-addr` (port 7600, `lib/wire`), under `/machines/v1alpha1/`. [MA-3] That listener serves nothing else, and the operator API (port 7500) does not serve the Machine API.
 - **Every member of a cluster is started with the same `--machine-zone`,** the zone of the stable names (`spec.orch.machineZone`), `garam.run` for the coordinator's fleet, where a Machine is `m-<id>.garam.run` ([proxy.md](./proxy.md) §Stable names). The first member to serve records it at `/naru/orch/machine-zone`. A member started with another zone answers every request 503 `unavailable`, so no Machine is named under a second zone. [MA-4] A member started with none serves no Machine API. Both log why.
 - **Callers.** A caller is a use's provider at the place it runs: for garam, garam-bot's workspace provider. It holds a certificate of the role `caller`: OrganizationalUnit `caller`, CommonName the caller's name, a DNS label ([ADR 0116](./adr/0116-a-caller-registers-once-with-a-one-time-token-root-asks-the-signer-for-and-a-key-it-makes-where-it-runs-and-renews-its-own-certificate-superseding-adr-0108-item-4s-issuance.md)). [MA-5]
@@ -31,7 +32,7 @@ The API's types, client, conformance test and in-memory implementation are built
 
   | Resource | Named by | Holds |
   | --- | --- | --- |
-  | Machine | the caller (a DNS label), plus an `id` orch gives (16 random lowercase hexadecimal digits) that never changes | spec: image digest, `cpu`, `memoryBytes`, `rootDiskBytes`, `volumes` (`name`, `sizeBytes`, `mountPath`), `command`, `args`, `env`, `user`, `workingDir`, `files`, `services`, egress `networkPolicy`, `shape` (`region`, `labels`, `gpu`), `state` (`running` or `stopped`); status (below) |
+  | Machine | the caller (a DNS label), plus an `id` orch gives (16 random lowercase hexadecimal digits) that never changes | spec: image digest, `cpu`, `memoryBytes`, `rootDiskBytes`, `volumes` (`name`, `sizeBytes`, `mountPath`), `command`, `args`, `env`, `user`, `workingDir`, `files`, `services` (each may be `callerOnly`: reached through the proxy only with the creating caller's certificate, [proxy.md](./proxy.md)), egress `networkPolicy`, `shape` (`region`, `labels`, `gpu`), `state` (`running` or `stopped`); status (below) |
   | Snapshot | the caller, unique within the caller | the Machine's volumes (mvmd disk snapshots) and its spec. No memory: it is consistent when taken stopped and crash-consistent when taken running. It outlives its Machine until the caller deletes it, and stays on the host it was taken on, where a restore is placed. [MA-10] |
   | Alias | its hostname | a use's own name for one of its Machines (ADR 0112) |
 
@@ -80,11 +81,12 @@ The API's types, client, conformance test and in-memory implementation are built
     - A snapshot or an alias of a Machine the caller does not have is 422 `machine-not-found`, and so is an alias of a Machine being deleted. [MA-46]
     - On a Machine being deleted, a create under its name, a start, a stop and a new snapshot are 409 `deleting`. A delete again is 202, a `PUT` of a snapshot that exists is 200, and an exec or a file call is 409 `not-running`. [MA-47]
     - `GET .../events` with no `since` returns every event the caller's log still keeps, and is never 410. [MA-48]
-    - `info` answers the spec release of the member asked, which says nothing of another member's. While members run different releases, as during an upgrade, an older member refuses what a later release added as an older server does: 404 `not-found` for a call, 400 `invalid` for a request field. Release 1 adds nothing to an earlier release; what an older leader does with an addition is stated by the release that adds it. [MA-49]
+    - `info` answers the spec release of the member asked, which says nothing of another member's. While members run different releases, as during an upgrade, an older member refuses what a later release added as an older server does: 404 `not-found` for a call, 400 `invalid` for a request field. What an older leader does with an addition is stated by the release that adds it: with release 2's `callerOnly`, it routes a stored caller-only service to any client, and drops the field from a Machine record it rewrites, so a caller sets it only once every member answers release 2. [MA-49]
   - **A renewal's `signed`** is the base64 (standard, padded) of a UTF-8 JSON object, the envelope, with three members: `request`, a JSON object; `signature`; and `certificate`, the caller's current certificate in DER. `signature` and `certificate` are base64 (standard, padded) strings.
     - `request` is `{"action":"renew-caller","expiresAt":"<RFC 3339 time>","body":{"csr":"<base64 of a DER PKCS#10 request>"}}`. `expiresAt` is after the server's present time; the Go client sets one minute ahead.
     - `signature` is the ASN.1 DER ECDSA signature, by the current certificate's key, of the SHA-256 of the bytes of `request` exactly as they stand in the envelope, from its `{` to its `}`. So the current key is an ECDSA key.
     - The certificate request is signed by the new key, which is ECDSA or Ed25519; its subject is ignored. A certificate of an Ed25519 key cannot sign a later renewal. [MA-40]
+  - **A caller-only service.** A service's `callerOnly`, added in release 2, is kept and read back as given, and a proxy forwards the service only for the Machine's caller ([proxy.md](./proxy.md)). [MA-50]
   - **Secrets are never read back.** A read answers each env value as `<set>` and each file by path, mode and size, without its content, as mvmd's Inspect does; create compares the values it was given. So a spec read back and put again is 409: a use keeps its own spec. [MA-27]
   - **A request field the version does not name** is refused, 400 `invalid`, and not ignored. [MA-28]
   - **Events** are `status` (the Machine's status, which the event carries) or `deleted` (the Machine gone and its name free). A cursor the log never gave is 400. [MA-29]
@@ -207,6 +209,57 @@ garam's Workspace is the first caller. This is the interface between the two; ga
   - Follow `GET .../events` for status, not polling.
   - Delete the Machine with the Workspace.
 - **What garam never sees:** a host, a host address or a move. A move shows only as `phase: moving` and back.
+
+### Observability
+
+What a caller and an operator can rely on from the Machine API and from the Machines orch runs: the refusal codes, the event types and the fleet's events. `lib/machineapi`'s `TestCatalogue_ListsTheCodesAndEventTypes` and `orch/internal/orchd`'s `TestCatalogue_ListsWhatTheCodeNames` fail when a code, an event type or an event of Machines in the code is missing here, or one here is not in the code. The status each code comes with is in §The API, and orch's metrics and its other events are in [orch.md](./orch.md) §Observability; the Machine API's listener counts no requests.
+
+- **Codes.** A caller branches on the code, never on the message.
+
+  | Code | Meaning | What the caller or operator does |
+  | --- | --- | --- |
+  | `invalid` | The body is not the operation's JSON, names a field the version does not, is over the limit, or holds a field the rules refuse. | Fix the request; the message names the field. |
+  | `forbidden` | The certificate is of a role other than caller. | Use the caller's certificate. |
+  | `not-found` | Nothing of the caller's is at the path; another caller's Machine, snapshot or alias is answered the same. | Check the name; create it if it was never made. |
+  | `conflict` | The name holds another spec, a snapshot of another Machine or an alias of another Machine, service or certificate, or the Machine's capabilities exclude the call. | Use another name, or delete the one held. |
+  | `deleting` | A Machine being deleted holds the name until its volumes are gone. | Wait for the `deleted` event, then create. |
+  | `file-not-found` | The running Machine's guest has no file at the path. | Write the file first, or fix the path. |
+  | `not-running` | An exec or file call went to a Machine that is not running. | Start the Machine and wait for `running`. |
+  | `cursor-expired` | The cursor is older than the event log keeps. | List the Machines again and follow events from the cursor it returns. |
+  | `machine-not-found` | A snapshot or alias names a Machine the caller has not. | Check the Machine's name. |
+  | `snapshot-not-found` | A restore names a snapshot the caller has not. | Check the snapshot's name. |
+  | `snapshot-mismatch` | A restore's volumes do not match the snapshot's by name and size. | Restore with the snapshot's volumes. |
+  | `alias-taken` | Another caller holds the hostname. | Choose another hostname. |
+  | `alias-domain-not-granted` | The hostname is outside the zone and in no domain the operator granted the caller. | Ask the operator to grant the domain. |
+  | `token-refused` | The registration token is not valid, was spent or has expired; one code for every cause. | Ask root for a new token. |
+  | `not-due` | A renewal came before the last 30 days of the certificate it is signed with. | Retry in the window. |
+  | `rate-limited` | More registrations from one source address than the server takes. | Retry later. |
+  | `internal` | A failure of the server's own. | Retry; if it lasts, the operator reads the member's log. |
+  | `unimplemented` | This server does not serve the operation yet. | Check `info`'s spec release and capabilities. |
+  | `unavailable` | The server cannot answer now: a member without its data, a host that does not answer, or no revocation list. | Retry; the operator checks the member and the host. |
+
+- **Machine API events.** The types a caller reads from `GET .../events`.
+
+  | Type | Meaning |
+  | --- | --- |
+  | `status` | A change of the Machine's status, which the event carries. |
+  | `deleted` | The Machine is gone, its volumes with it, and its name is free. |
+
+- **Fleet events of Machines.** orch's operator log (`GET /v1/events`) holds these; a caller never sees them. A Machine's subject is `caller/name`, and a host's is `host/name`.
+
+  | Type | Meaning | What an operator does |
+  | --- | --- | --- |
+  | `machine.restart` | A Machine that stopped on its own was started again, at most once a minute; each attempt is one. | A run of them is a Machine that keeps crashing: tell its caller. |
+  | `machine.moved` | A move completed: the Machine runs on the target and the source's copy is gone. | Nothing. |
+  | `machine.move-aborted` | A move was abandoned before its commit; the Machine stays on its source. | Read the detail, then ask for the move again. |
+  | `machine.move-lost` | A move's target was abandoned after its commit: the Machine is lost there, and the source's stopped copy is left as an older epoch. | Needs action: abandon the Machine's volumes or bring the target back. |
+  | `machine.volumes-abandoned` | A lost Machine was moved with new volumes, naming those left behind. | Delete the volumes left behind once the caller no longer needs them. |
+  | `machine.drain-held` | A draining host's Machine fits on no other host, so it stays and the drain holds. One per change. | Add capacity, or stop the Machine. |
+  | `machine.older-epoch` | The microVM of an older epoch of a live Machine was stopped and left on its host with its disks for the move that settles it. | Nothing unless it stays; then read the Machine's record. |
+  | `machine.unknown-microvm` | A microVM is named as a Machine's but has neither a record nor a tombstone, as after an etcd restore; it is left as it is. One per microVM per leader. | Needs action: decide whether to delete it by hand. |
+  | `machine.abandoned-volumes-found` | The microVM of an abandoned epoch was found on a host that answers again; its volumes are kept. One per microVM per leader. | Delete them with the abandoned-volumes call when no longer needed. |
+  | `machine.unknown-disk-snapshot` | A disk snapshot is named as a snapshot's but has neither a snapshot nor a deletion; it is left as it is. One per disk snapshot per leader. | Decide whether to delete it by hand. |
+  | `machine.allocation-drift` | A host's allocation is not the sum of its bindings. One per change. | Needs action: read the member's log at error level; the accounting disagrees with the host. |
 
 ## Rationale
 
