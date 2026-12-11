@@ -5,7 +5,7 @@
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
 
-Drafted for garamsh/naru#483. It adds to [ADR 0108](./0108-orch-serves-a-versioned-machine-api-that-names-machines-and-never-hosts-to-callers-holding-a-signer-issued-caller-certificate.md) item 2, whose `v1` waits on a second production implementation, and to [ADR 0134](./0134-the-machine-api-has-numbered-spec-releases-a-server-answers-with-its-capabilities-and-an-openapi-description-checked-against-the-go-types-amending-adr-0108-item-2.md) with spec release 3. It follows the host-service decision of garamsh/mvmd#862 (garamsh/naru#537): the mode runs on a package host, not an image.
+Drafted for garamsh/naru#483. It adds to [ADR 0108](./0108-orch-serves-a-versioned-machine-api-that-names-machines-and-never-hosts-to-callers-holding-a-signer-issued-caller-certificate.md) item 2, whose `v1` waits on a second production implementation, and to [ADR 0134](./0134-the-machine-api-has-numbered-spec-releases-a-server-answers-with-its-capabilities-and-an-openapi-description-checked-against-the-go-types-amending-adr-0108-item-2.md) with spec release 3. It follows the host-service decision of [ADR 0142](./0142-naru-is-a-service-on-a-general-linux-host-and-no-longer-a-node-operating-system.md): the mode runs on a package host, not an image.
 
 ## Context
 
